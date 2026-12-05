@@ -15,7 +15,8 @@
 | 4 | `c72d1bd` | `[v2 Phase 4] implement JobCoordinator, TranslationQueueService, HistoryService, RedactedJobEventLog, and UT-Q-01~03` |
 | 5 | `248f9a2` | `[v2 Phase 4] implement SqliteJobStore, JobRecovery, IT-ST-01 (process kill), and IT-BR-05 recovery` |
 | 6 | `0a11271` | `[v2 Phase 4] implement QueuePage, HistoryPage, multi-doc enqueue, and UT-VM-02` |
-| 7 | *(본 커밋)* | `[v2 Phase 4] docs: record Phase 4 verification results and manual demo guide` |
+| 7 | `69483d1` | `[v2 Phase 4] docs: record Phase 4 verification results and manual demo guide` |
+| 8 | *(본 커밋)* | `[v2 Phase 4] fix GUI feedback, duplicate enqueue, wizard default, recovery log, and activity states` |
 
 ## 2. 구현 요약 및 사용자 조건 반영
 
@@ -55,15 +56,15 @@
 - 산출물: `build\PDFMathTranslate-Desktop.exe` (v1.3.0.0), `build\PDFMathTranslate-Updater.exe` (v1.3.0.0), 전 프로젝트 Release 빌드 통과.
 
 ### 3.2 .NET 단위·통합 테스트 (`dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"`)
-- 총 **107건 / 107건 PASS** (실패 0, 건너뜀 0)
+- 총 **111건 / 111건 PASS** (실패 0, 건너뜀 0)
 
 | 프로젝트 | 타깃 | 통과/전체 | Phase 4 핵심 검증 ID |
 |---|---|---:|---|
 | `PDFMathTranslate.Lifecycle.Tests` | `net10.0-windows` | 17 / 17 | `UT-ACT-01` (전용 스레드 획득/해제, 고아 파일, `AbandonedMutexException`, fail-closed), `UT-VER-01`, `JsonCompat` |
 | `PDFMathTranslate.Lifecycle.Tests` | `net48` | 17 / 17 | `UT-ACT-01` (`net48` 동일 검증), `UT-VER-01`, `JsonCompat` 교차 호환 |
-| `PDFMathTranslate.Core.Tests` | `net10.0` | 53 / 53 | `UT-SM-01`, `UT-SM-02` (취소 경합), `UT-PR-01` (`FakeClock` sleep 0), `UT-Q-01~03` (대기열/이력/로그 마스킹), `UT-ERR-01`, `UT-SEC-01`, `UT-OPT-01/02` |
-| `PDFMathTranslate.Infrastructure.Tests` | `net10.0-windows` | 13 / 13 | **`IT-ST-01`** (실제 자식 프로세스 WAL 쓰기 도중 `Kill(entireProcessTree: true)` → `PRAGMA integrity_check = ok` 및 마지막 커밋 상태 보존), **`IT-BR-05`** (재시작 시 `Interrupted`/`Finalizing` 복구), `IT-BR-01`, `UT-SET-01/02`, `IT-SEC-01` |
-| `PDFMathTranslate.App.Tests` | `net10.0-windows` | 7 / 7 | **`UT-VM-02`** (1,000건 폭주 이벤트, `FakeClock` + `ManualRefreshTimer`, sleep 0, 초당 갱신 ≤ 4회 및 최종값 정확), `UT-VM-01`, 다중 버전 엔진 선택(`v2.9.0` vs `v2.10.2` & 활성 엔진 우선) |
+| `PDFMathTranslate.Core.Tests` | `net10.0` | 54 / 54 | `UT-SM-01`, `UT-SM-02` (취소 경합), `UT-PR-01` (`FakeClock` sleep 0), `UT-Q-01~03` (대기열/이력/로그 마스킹), `JobCoordinator` 상태 전이별(`Starting`→`Running`→`Finalizing`→`Idle`) activity 갱신, `UT-ERR-01`, `UT-SEC-01`, `UT-OPT-01/02` |
+| `PDFMathTranslate.Infrastructure.Tests` | `net10.0-windows` | 13 / 13 | **`IT-ST-01`** (실제 자식 프로세스 WAL 쓰기 도중 `Kill(entireProcessTree: true)` → `PRAGMA integrity_check = ok` 및 마지막 커밋 상태 보존), **`IT-BR-05`** (재시작 시 `Interrupted`/`Finalizing` 복구 + 앱 로그 및 `job.log`의 `"Recovered: <id> <이전 상태> → <복구 상태>"` 기록 검증), `IT-BR-01`, `UT-SET-01/02`, `IT-SEC-01` |
+| `PDFMathTranslate.App.Tests` | `net10.0-windows` | 10 / 10 | **`UT-VM-02`** (1,000건 폭주 이벤트, `FakeClock` + `ManualRefreshTimer`, sleep 0, 초당 갱신 ≤ 4회), **`UT-VM-03`** (등록 후 목록 비움, `"N개 문서를 대기열에 추가함"` 알림, 중복 경고·건너뜀, 번역 화면 진행률 카드 재연결), **`UT-VM-04`** (등록 처리 중 `CanExecute=false`), `FirstRunWizard` 커스텀 `--userdata`/`PMT_USERDATA_ROOT` 시 `<userdata>\out` 제안(운영 기본값 유지), `UT-VM-01`, 다중 버전 엔진 선택 |
 
 ### 3.3 Python 브리지 테스트 (`tests/Bridge.Tests`)
 - 명령: `.devenv\runtime\versions\v2.10.2\pdf2zh\runtime\python.exe -m unittest discover -s tests/Bridge.Tests -v`
@@ -89,36 +90,50 @@
   - 전/후 동일: `abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc`
 - 운영 설치본 `%LOCALAPPDATA%\PDFMathTranslate-Desktop\` 미접촉.
 
-## 4. 미실행 항목 (정직 기록)
+## 4. 사용자 GUI 수동 시연 결과 및 결함 수정 이력
+
+### 4.1 1차 수동 시연 (사용자 실시, 2026-12-06 06:18~06:27, `--userdata .devenv\work\re04-userdata`)
+- **통과**: 여러 문서 순차 번역(완료 6건), 대기열 화면 표시, 대기 작업 취소, 앱 강제 종료 시 남은 `python`/`pythonw` 0개, 재시작 후 `Interrupted` 전환과 화면의 `"중단됨"` 표시, `jobs.db` `integrity_check = ok`, `config.v3.toml` 불변.
+- **미확인**: `[다시 번역(처음부터)]` 버튼 동작 (결함 수정 후 재시연 예정).
+- **발견 결함 및 수정 완료 (커밋 8)**:
+  1. **번역 화면 피드백 복구**: `[번역 시작]` 직후 WPF-UI `Snackbar` + 인라인 `InfoBar`로 `"N개 문서를 대기열에 추가함"` 알림 표시, `[작업 대기열로 이동]` 링크 추가, `TranslateViewModel`이 `TranslationQueueService.JobChanged`(250ms 타이머 코얼레싱)를 구독해 현재 실행 작업의 단계명·퍼센트를 진행률 카드에 실시간 표시.
+  2. **중복 등록 방지**: 등록 중 `IsEnqueueing=true`로 `[번역 시작]` 비활성화(`CanExecute=false`), 이미 `Queued`/활성 상태인 동일 입력 경로는 경고하고 건너뜀, 등록 완료 시 문서 목록 자동 비움.
+  3. **격리 `userdata` 출력 폴더 기본값**: `--userdata` 또는 `PMT_USERDATA_ROOT`가 지정된 경우 최초 실행 마법사(`FirstRunWizard`)가 `<userdata>\out`을 기본 출력 폴더로 제안하고, 마법사 완료 시 `TranslateViewModel.OutputFolder`에 즉시 동기화(운영 기본값 `Documents\PDFMathTranslate` 유지).
+  4. **`JobRecovery` 복구 로그**: 복구 시 앱 로그(`app-*.log`)와 작업별 `userdata\jobs\<id>\job.log` 모두에 `"Recovered: <id> <이전 상태> → Interrupted"`(및 `Finalizing → Completed`) 기록.
+  5. **`ActivityRegistry` 상태 전이 갱신**: `JobCoordinator`가 `Starting` → `Running` → `CancelRequested` → `Finalizing` → 유휴 전이마다 `NotifyActivity()`를 호출해 `activity.json`의 `state`를 최신 상태로 유지.
+
+### 4.2 미실행 항목 (정직 기록)
 
 | 항목 | 상태 | 사유 / 예정 |
 |---|---|---|
-| 원격 GitHub Actions CI | 미실행 | 사용자 push 승인 후 실행 및 결과 보고 예정 |
-| 실엔진 기반 다중 작업·강제 종료 수동 시연 (`RE-02`/`IT-BR-05` GUI 확인) | 미실행 | 아래 §5 절차에 따라 사용자 환경에서 수동 확인 가능 |
+| 원격 GitHub Actions CI | 미실행 | 사용자 재시연 및 Phase 4 최종 승인·push 승인 후 실행 예정 |
+| 2차 GUI 재시연 (`[다시 번역(처음부터)]` 및 6건 수정 확인) | 대기 중 | 아래 §5 절차로 사용자 재시연 예정 |
 | `RealEngine` 자동 테스트 (`IT-BR-02~09`) 재실행 | Phase 2에서 6/6 PASS (Phase 4에서 브리지/실엔진 경로 무변경) | 필요 시 `dotnet test --filter "Category=RealEngine"`로 재검증 가능 |
 
 ## 5. Phase 4 수동 시연 절차 (격리 환경, 숨겨진 테스트 스위치 없음)
 
-1. 열려 있는 이전 `rt-test\app\1.3.0\PDFMathTranslate.App.exe` 창이 있다면 닫고, 최신 앱을 `.devenv\rt-test\app\1.3.0`에 발행합니다:
+1. **최초 실행 마법사에서 출력 폴더를 `.devenv\work\re04-out`으로 변경하세요** (참고: `--userdata` 또는 `PMT_USERDATA_ROOT` 지정 시 마법사 기본값이 자동으로 `<userdata>\out`으로 제안되므로 실제 `Documents\PDFMathTranslate`에 쓰이지 않습니다).
+2. 열려 있는 이전 `rt-test\app\1.3.0\PDFMathTranslate.App.exe` 창이 있다면 닫고, 최신 앱을 `.devenv\rt-test\app\1.3.0`에 발행합니다:
    ```powershell
    $dev = "C:\Users\july0\Desktop\PDFMathTranslate-Desktop\.devenv"
    $env:DOTNET_CLI_HOME = "$dev\clihome"
    $env:NUGET_PACKAGES  = "$dev\nuget"
    & "$dev\sdk\dotnet.exe" publish src\App\PDFMathTranslate.App.csproj -c Release -r win-x64 --self-contained false -o "$dev\rt-test\app\1.3.0"
    ```
-2. 격리된 `userdata`와 `PMT_BRIDGE_HOME`으로 앱을 실행합니다:
+3. 격리된 `userdata`와 `PMT_BRIDGE_HOME`으로 앱을 실행합니다:
    ```powershell
    $env:PMT_ENGINE_ROOT = "$dev\runtime\versions\v2.10.2\pdf2zh"
    $env:PMT_BRIDGE_HOME = "$dev\home"
    & "$dev\rt-test\app\1.3.0\PDFMathTranslate.App.exe" --userdata "$dev\work\re04-userdata"
    ```
-3. **다중 문서 대기열 및 취소 확인**:
-   - `번역` 화면에서 PDF 2개 이상을 추가하고 출력 폴더를 `.devenv\work\re04-out`으로 지정한 뒤 `번역 시작`을 클릭합니다.
-   - `작업 대기열` 화면에서 실행 중인 작업은 단계명 + 퍼센트(+ ETA)로 표시되고, 대기 중인 작업은 `상단 이동` / `취소`가 동작하는지 확인합니다.
-   - `.devenv\work\re04-userdata\jobs\<jobId>\events.log`에 시작/단계 전환/종료 로그가 기록되며 API 키가 평문으로 노출되지 않는지 확인합니다.
-4. **강제 종료 후 잔존 프로세스 0개 및 `Interrupted` 복구 확인 (`IT-BR-05` GUI 확인)**:
-   - 번역 진행 중 작업 관리자 또는 `Stop-Process -Name PDFMathTranslate.App -Force`로 앱을 강제 종료합니다.
-   - `Get-Process python,pythonw -ErrorAction SilentlyContinue`로 잔존 Python 프로세스가 **0개**인지 확인합니다(Job Object `KILL_ON_JOB_CLOSE`).
-   - 2단계 명령으로 앱을 다시 실행한 뒤 `작업 대기열` 및 `번역 기록` 화면에서 이전 실행 중이던 작업이 **`Interrupted`(중단됨)** 상태로 표시되고, **`다시 번역(처음부터)`** 버튼으로 재시도할 수 있는지 확인합니다.
-5. **기준선 무결성 확인**:
+4. **등록 피드백·중복 방지·진행률 카드 확인**:
+   - `번역` 화면에서 PDF 2개를 추가하고 `번역 시작`을 클릭합니다.
+   - `"2개 문서를 대기열에 추가함"` Snackbar/알림이 뜨고, 문서 목록이 즉시 비워지며, 번역 화면 진행률 카드에 현재 작업의 단계명과 퍼센트가 표시되는지 확인합니다.
+   - 같은 PDF를 다시 추가하고 `번역 시작`을 눌렀을 때 중복 경고와 함께 건너뛰는지 확인합니다.
+   - `작업 대기열로 이동` 버튼으로 대기열 화면 이동 후, 실행 중 `.devenv\work\re04-userdata\run\activity.json`의 상태가 `Starting` → `Running` 등으로 갱신되는지 확인합니다.
+5. **강제 종료·복구 로그·`[다시 번역(처음부터)]` 확인**:
+   - 번역 진행 중 앱을 강제 종료하고, `Get-Process python,pythonw -ErrorAction SilentlyContinue`로 잔존 프로세스 **0개**를 확인합니다.
+   - 앱을 다시 실행한 뒤 `app-*.log`와 `userdata\jobs\<id>\job.log`에 `"Recovered: <id> Running → Interrupted"`가 기록되었는지 확인합니다.
+   - `작업 대기열` 화면에서 `중단됨` 작업의 **`다시 번역(처음부터)`** 버튼을 눌러 번역이 정상 재실행·완료되는지 확인합니다.
+6. **기준선 무결성 확인**:
    - `(Get-FileHash "$env:USERPROFILE\.config\pdf2zh\config.v3.toml" -Algorithm SHA256).Hash.ToLower()` 값이 `abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc`인지 확인합니다.

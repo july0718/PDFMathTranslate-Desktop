@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using PDFMathTranslate.Core.Abstractions;
 using PDFMathTranslate.Core.Domain;
 using PDFMathTranslate.Core.Services;
 using PDFMathTranslate.Infrastructure;
 using PDFMathTranslate.Infrastructure.Files;
+using PDFMathTranslate.Infrastructure.Logging;
 using PDFMathTranslate.Infrastructure.Persistence;
 using Xunit;
 
@@ -207,16 +209,19 @@ for i in range(1, 50000):
             Directory.CreateDirectory(finOut);
             await File.WriteAllTextAsync(Path.Combine(finOut, "job-finalizing.ko.mono.pdf"), "%PDF-1.4\n%%EOF\n", Encoding.ASCII);
 
-            // Simulate app restart with fresh SqliteJobStore + JobRecovery
+            // Simulate app restart with fresh SqliteJobStore + JobRecovery + RedactedJobEventLog
             var restartedStore = new SqliteJobStore(tempDir);
             await restartedStore.InitializeAsync(CancellationToken.None);
             var mover = new OutputMover();
+            var capturedAppLogs = new List<string>();
+            var eventLog = new RedactedJobEventLog(new CapturingLogger<RedactedJobEventLog>(capturedAppLogs), new LogRedactor());
             var recovery = new JobRecovery(
                 restartedStore,
                 new PdfInspector(),
                 (res, dir, pol) => mover.MoveResults(res, dir, pol).FinalPaths,
                 new SystemClock(),
-                jobsWorkRoot);
+                jobsWorkRoot,
+                eventLog);
 
             JobRecoverySummary summary = await recovery.RunAsync(CancellationToken.None);
 
@@ -228,6 +233,16 @@ for i in range(1, 50000):
             Assert.Equal(JobState.Interrupted, runningAfter?.State);
             Assert.Equal(ErrorCode.Interrupted, runningAfter?.Error?.Code);
 
+            // Verify recovery log in both app logger and per-job job.log
+            Assert.Contains(capturedAppLogs, m => m.Contains("Recovered: job-running Running → Interrupted", StringComparison.Ordinal));
+            string runningJobLog = Path.Combine(jobsWorkRoot, "job-running", "job.log");
+            Assert.True(File.Exists(runningJobLog));
+            Assert.Contains("Recovered: job-running Running → Interrupted", await File.ReadAllTextAsync(runningJobLog));
+
+            string finJobLog = Path.Combine(jobsWorkRoot, "job-finalizing", "job.log");
+            Assert.True(File.Exists(finJobLog));
+            Assert.Contains("Recovered: job-finalizing Finalizing → Completed", await File.ReadAllTextAsync(finJobLog));
+
             TranslationJobSnapshot? finAfter = await restartedStore.GetByIdAsync("job-finalizing", CancellationToken.None);
             Assert.Equal(JobState.Completed, finAfter?.State);
             Assert.True(File.Exists(Path.Combine(outDir, "job-finalizing.ko.mono.pdf")));
@@ -238,6 +253,18 @@ for i in range(1, 50000):
         finally
         {
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        private readonly List<string> _messages;
+        public CapturingLogger(List<string> messages) => _messages = messages;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_messages) { _messages.Add(formatter(state, exception)); }
         }
     }
 }

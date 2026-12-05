@@ -74,7 +74,11 @@ public partial class App : Application
             {
                 Owner = mainWindow
             };
-            wizard.ShowDialog();
+            if (wizard.ShowDialog() == true)
+            {
+                _bootstrapper.Services.GetRequiredService<PDFMathTranslate.App.ViewModels.TranslateViewModel>()
+                    .SyncOutputFolderFromSettings();
+            }
         }
     }
 

@@ -22,19 +22,22 @@ public sealed class JobRecovery
     private readonly FinalizeOutputsDelegate _finalizeOutputs;
     private readonly IClock _clock;
     private readonly string _jobsWorkRoot;
+    private readonly IJobEventLog? _eventLog;
 
     public JobRecovery(
         IJobStore jobStore,
         IPdfInspector pdfInspector,
         FinalizeOutputsDelegate finalizeOutputs,
         IClock clock,
-        string jobsWorkRoot)
+        string jobsWorkRoot,
+        IJobEventLog? eventLog = null)
     {
         _jobStore = jobStore;
         _pdfInspector = pdfInspector;
         _finalizeOutputs = finalizeOutputs;
         _clock = clock;
         _jobsWorkRoot = jobsWorkRoot;
+        _eventLog = eventLog;
     }
 
     public async Task<JobRecoverySummary> RunAsync(CancellationToken ct)
@@ -85,6 +88,11 @@ public sealed class JobRecovery
                         Retryable: true)
                 };
                 await _jobStore.UpsertAsync(marked, "{}", ct).ConfigureAwait(false);
+                _eventLog?.LogJobEvent(
+                    job.Id,
+                    Path.Combine(_jobsWorkRoot, job.Id),
+                    "Warning",
+                    $"Recovered: {job.Id} {job.State} → {marked.State}");
                 interrupted++;
                 updatedList.Add(marked);
             }
@@ -134,6 +142,11 @@ public sealed class JobRecovery
             Result = raw with { FinalPaths = moved }
         };
         await _jobStore.UpsertAsync(recovered, "{}", ct).ConfigureAwait(false);
+        _eventLog?.LogJobEvent(
+            job.Id,
+            Path.Combine(_jobsWorkRoot, job.Id),
+            "Information",
+            $"Recovered: {job.Id} {job.State} → {recovered.State}");
         return recovered;
     }
 }

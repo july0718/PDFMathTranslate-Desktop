@@ -17,7 +17,21 @@ public partial class FirstRunWizard : FluentWindow
         EngineSummaryText.Text = context.Engine is not null
             ? $"감지된 번역 엔진: {context.Engine.Tag} (준비됨)"
             : "감지된 번역 엔진: 엔진 없음 (엔진을 설치하거나 PMT_ENGINE_ROOT를 지정해 주세요)";
-        OutputFolderBox.Text = settingsService.Current.Translation.OutputFolder;
+        OutputFolderBox.Text = GetSuggestedOutputFolder(context, settingsService.Current.Translation.OutputFolder);
+    }
+
+    /// <summary>
+    /// Suggests &lt;userdata&gt;\out when running with an explicit --userdata / PMT_USERDATA_ROOT
+    /// override so isolated demos/tests do not write into Documents\PDFMathTranslate.
+    /// Production default remains unchanged.
+    /// </summary>
+    public static string GetSuggestedOutputFolder(ShellContext context, string currentOutputFolder)
+    {
+        if (context.IsCustomUserDataRoot && !string.IsNullOrWhiteSpace(context.UserDataRoot))
+        {
+            return Path.Combine(context.UserDataRoot, "out");
+        }
+        return currentOutputFolder;
     }
 
     private void OnBrowseClick(object sender, RoutedEventArgs e)

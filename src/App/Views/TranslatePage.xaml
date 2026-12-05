@@ -16,12 +16,23 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <ui:InfoBar Grid.Row="0"
-                    Margin="0,0,0,12"
-                    Severity="Error"
-                    IsOpen="{Binding HasError}"
-                    Title="오류"
-                    Message="{Binding ErrorMessage}" />
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <ui:InfoBar Severity="Error"
+                        IsOpen="{Binding HasError}"
+                        Title="오류"
+                        Message="{Binding ErrorMessage}" />
+            <ui:InfoBar Margin="0,6,0,0"
+                        Severity="Informational"
+                        IsOpen="{Binding IsNotificationOpen}"
+                        Title="{Binding NotificationTitle}"
+                        Message="{Binding NotificationMessage}">
+                <ui:Button Content="작업 대기열로 이동"
+                           Appearance="Primary"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding HasQueueService, Converter={StaticResource BoolToVis}}"
+                           Click="OnNavigateToQueueClick" />
+            </ui:InfoBar>
+        </StackPanel>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
@@ -127,15 +138,21 @@
                                      Maximum="100"
                                      Value="{Binding ProgressOverall}" />
                         <DockPanel Margin="0,8,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <ui:Button Content="작업 대기열 보기"
+                                           Appearance="Secondary"
+                                           Margin="0,0,8,0"
+                                           Visibility="{Binding HasQueueService, Converter={StaticResource BoolToVis}}"
+                                           Click="OnNavigateToQueueClick" />
+                                <ui:Button Content="취소"
+                                           Appearance="Danger"
+                                           Visibility="{Binding IsTranslating, Converter={StaticResource BoolToVis}}"
+                                           Command="{Binding CancelTranslationCommand}" />
+                            </StackPanel>
                             <TextBlock Text="{Binding StatusMessage}"
                                        FontSize="12"
                                        VerticalAlignment="Center"
                                        TextWrapping="Wrap" />
-                            <ui:Button DockPanel.Dock="Right"
-                                       Content="취소"
-                                       Appearance="Danger"
-                                       Visibility="{Binding IsTranslating, Converter={StaticResource BoolToVis}}"
-                                       Command="{Binding CancelTranslationCommand}" />
                         </DockPanel>
                     </StackPanel>
                 </Border>

@@ -59,7 +59,7 @@ public sealed class Bootstrapper : IAsyncDisposable
     public static Bootstrapper Create(string[] args)
     {
         string installRoot = ResolveInstallRoot(args);
-        string userDataRoot = ResolveUserDataRoot(args, installRoot);
+        (string userDataRoot, bool isCustomUserDataRoot) = ResolveUserDataRoot(args, installRoot);
         string? probeOut = GetArgValue(args, "--probe-shell");
         string appVersion = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -94,7 +94,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<IActivityGate>(_ => new ActivityGate(installRoot, userDataRoot));
         builder.Services.AddSingleton(sp => new SettingsService(sp.GetRequiredService<ISettingsStore>()));
         builder.Services.AddSingleton<OutputMover>();
-        builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot, engine));
+        builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot, engine, isCustomUserDataRoot));
         builder.Services.AddSingleton<ShellViewModel>();
 
         ITranslationBackend? backend = null;
@@ -154,7 +154,8 @@ public sealed class Bootstrapper : IAsyncDisposable
                 sp.GetRequiredService<IPdfInspector>(),
                 (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
                 sp.GetRequiredService<IClock>(),
-                jobsWorkRoot);
+                jobsWorkRoot,
+                sp.GetRequiredService<IJobEventLog>());
         });
 
         builder.Services.AddSingleton<TranslationQueueService>();
@@ -172,7 +173,8 @@ public sealed class Bootstrapper : IAsyncDisposable
                 (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
                 sp.GetRequiredService<ShellViewModel>(),
                 jobsWorkRoot,
-                sp.GetRequiredService<TranslationQueueService>());
+                sp.GetRequiredService<TranslationQueueService>(),
+                sp.GetRequiredService<IUiRefreshTimer>());
         });
 
         builder.Services.AddSingleton(sp => new QueueViewModel(
@@ -351,21 +353,24 @@ public sealed class Bootstrapper : IAsyncDisposable
         return baseDir;
     }
 
-    private static string ResolveUserDataRoot(string[] args, string installRoot)
+    public static (string UserDataRoot, bool IsCustomUserDataRoot) ResolveUserDataRoot(
+        string[] args,
+        string installRoot,
+        string? envUserDataOverride = null)
     {
         string? fromArg = GetArgValue(args, "--userdata");
         if (!string.IsNullOrWhiteSpace(fromArg))
         {
-            return Path.GetFullPath(fromArg);
+            return (Path.GetFullPath(fromArg), true);
         }
 
-        string? fromEnv = Environment.GetEnvironmentVariable("PMT_USERDATA_ROOT");
+        string? fromEnv = envUserDataOverride ?? Environment.GetEnvironmentVariable("PMT_USERDATA_ROOT");
         if (!string.IsNullOrWhiteSpace(fromEnv))
         {
-            return Path.GetFullPath(fromEnv);
+            return (Path.GetFullPath(fromEnv), true);
         }
 
-        return Path.Combine(installRoot, "userdata");
+        return (Path.Combine(installRoot, "userdata"), false);
     }
 
     private static string? GetArgValue(string[] args, string flag)
@@ -392,4 +397,5 @@ public sealed record ShellContext(
     string AppVersion,
     string InstallRoot,
     string UserDataRoot,
-    EngineDescriptor? Engine = null);
+    EngineDescriptor? Engine = null,
+    bool IsCustomUserDataRoot = false);

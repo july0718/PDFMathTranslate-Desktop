@@ -463,6 +463,7 @@ public sealed class JobCoordinator : IAsyncDisposable
                     job.CompletedBeforeCancel = completedBeforeCancel;
                     await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
                     NotifyChanged(job.Snapshot);
+                    NotifyActivity();
                 }
 
                 try
@@ -563,6 +564,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     private async Task HandleProgressAsync(ManagedJob job, TranslationProgress progress, string jobRoot, string? lastStage)
     {
         bool shouldPersist = false;
+        bool stateChanged = false;
         TranslationJobSnapshot snap;
 
         lock (_stateGate)
@@ -573,6 +575,7 @@ public sealed class JobCoordinator : IAsyncDisposable
                 {
                     job.Snapshot = job.Snapshot with { State = running };
                     shouldPersist = true;
+                    stateChanged = true;
                 }
             }
 
@@ -607,6 +610,10 @@ public sealed class JobCoordinator : IAsyncDisposable
         }
 
         NotifyChanged(snap);
+        if (stateChanged)
+        {
+            NotifyActivity();
+        }
     }
 
     private bool TransitionState(ManagedJob job, JobTrigger trigger, out bool completedBeforeCancel)

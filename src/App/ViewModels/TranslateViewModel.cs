@@ -44,7 +44,12 @@ public sealed partial class TranslateViewModel : ObservableObject
     private readonly ShellViewModel _shellViewModel;
     private readonly string _jobsWorkRoot;
     private readonly TranslationQueueService? _queueService;
+    private readonly IUiRefreshTimer? _refreshTimer;
     private ITranslationSession? _activeSession;
+    private string? _activeQueueJobId;
+    private int _queueProgressDirty;
+
+    public event Action<string, string, bool>? NotificationRequested;
 
     public ObservableCollection<DocumentItemViewModel> Documents { get; } = new();
     public ObservableCollection<string> LastOutputPaths { get; } = new();
@@ -115,6 +120,24 @@ public sealed partial class TranslateViewModel : ObservableObject
     private bool _isTranslating;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
+    private bool _isEnqueueing;
+
+    [ObservableProperty]
+    private bool _isNotificationOpen;
+
+    [ObservableProperty]
+    private string _notificationTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _notificationMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isNotificationWarning;
+
+    public bool HasQueueService => _queueService is not null;
+
+    [ObservableProperty]
     private double _progressOverall;
 
     [ObservableProperty]
@@ -140,7 +163,8 @@ public sealed partial class TranslateViewModel : ObservableObject
         MoveOutputsDelegate moveOutputs,
         ShellViewModel shellViewModel,
         string jobsWorkRoot,
-        TranslationQueueService? queueService = null)
+        TranslationQueueService? queueService = null,
+        IUiRefreshTimer? refreshTimer = null)
     {
         _documentService = documentService;
         _settingsService = settingsService;
@@ -150,6 +174,7 @@ public sealed partial class TranslateViewModel : ObservableObject
         _shellViewModel = shellViewModel;
         _jobsWorkRoot = jobsWorkRoot;
         _queueService = queueService;
+        _refreshTimer = refreshTimer;
 
         _selectedProvider = Providers[0];
         _outputFolder = settingsService.Current.Translation.OutputFolder;
@@ -163,6 +188,83 @@ public sealed partial class TranslateViewModel : ObservableObject
         }
 
         Documents.CollectionChanged += (_, _) => StartTranslationCommand.NotifyCanExecuteChanged();
+
+        if (_queueService is not null)
+        {
+            _queueService.JobChanged += OnQueueJobChanged;
+            if (_refreshTimer is not null)
+            {
+                _refreshTimer.Tick += OnRefreshTick;
+                _refreshTimer.Start();
+            }
+            RefreshQueueProgressNow();
+        }
+    }
+
+    public void SyncOutputFolderFromSettings()
+    {
+        OutputFolder = _settingsService.Current.Translation.OutputFolder;
+    }
+
+    private void OnQueueJobChanged(TranslationJobSnapshot _)
+    {
+        if (_refreshTimer is not null)
+        {
+            Interlocked.Exchange(ref _queueProgressDirty, 1);
+        }
+        else
+        {
+            RefreshQueueProgressNow();
+        }
+    }
+
+    private void OnRefreshTick(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _queueProgressDirty, 0) == 1)
+        {
+            RefreshQueueProgressNow();
+        }
+    }
+
+    public void RefreshQueueProgressNow()
+    {
+        if (_queueService is null) return;
+        IReadOnlyList<TranslationJobSnapshot> jobs = _queueService.GetSnapshots();
+        TranslationJobSnapshot? active = jobs.FirstOrDefault(j => JobStateMachine.IsActiveState(j.State));
+        if (active is not null)
+        {
+            _activeQueueJobId = active.Id;
+            IsTranslating = true;
+            ProgressStageDisplay = $"{Path.GetFileName(active.InputPath)} — {StageNameLocalizer.Localize(active.ProgressStage)}";
+            ProgressOverall = Math.Clamp(active.ProgressOverall ?? 0.0, 0.0, 100.0);
+            return;
+        }
+
+        _activeQueueJobId = null;
+        IsTranslating = false;
+
+        int queuedCount = jobs.Count(j => j.State == JobState.Queued);
+        if (queuedCount > 0)
+        {
+            ProgressStageDisplay = $"대기 중 ({queuedCount}개)";
+            ProgressOverall = 0.0;
+            return;
+        }
+
+        TranslationJobSnapshot? latestCompleted = jobs
+            .Where(j => j.State == JobState.Completed)
+            .OrderByDescending(j => j.FinishedAt)
+            .FirstOrDefault();
+        if (latestCompleted is not null)
+        {
+            ProgressStageDisplay = $"{Path.GetFileName(latestCompleted.InputPath)} — 완료";
+            ProgressOverall = 100.0;
+            if (latestCompleted.Result?.FinalPaths is { Count: > 0 } paths)
+            {
+                LastOutputPaths.Clear();
+                foreach (string p in paths) LastOutputPaths.Add(p);
+            }
+        }
     }
 
     partial void OnSelectedProviderChanged(ProviderChoice value)
@@ -258,7 +360,8 @@ public sealed partial class TranslateViewModel : ObservableObject
 
     public bool CanStartTranslation()
     {
-        if (!IsEngineAvailable || IsTranslating || Documents.Count == 0) return false;
+        if (!IsEngineAvailable || IsEnqueueing || Documents.Count == 0) return false;
+        if (_queueService is null && IsTranslating) return false;
         if (string.IsNullOrWhiteSpace(OutputFolder)) return false;
         if (SelectedProvider.RequiresApiKey && !HasSavedApiKey && string.IsNullOrWhiteSpace(ApiKeyInput)) return false;
 
@@ -315,39 +418,86 @@ public sealed partial class TranslateViewModel : ObservableObject
             }
         }, CancellationToken.None);
 
-        // Phase 4: when TranslationQueueService is wired, enqueue all added documents into the persistent queue
+        // Phase 4: when TranslationQueueService is wired, enqueue all non-duplicate documents into the persistent queue
         if (_queueService is not null)
         {
-            var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
+            IsEnqueueing = true;
+            try
             {
-                secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+                var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
+                {
+                    secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+                }
+
+                var providerCfg = new TranslationProviderConfig(
+                    SettingsService.DefaultSiliconFlowProfileId,
+                    SelectedProvider.EngineType,
+                    new Dictionary<string, JsonElement>(),
+                    secretRefs);
+
+                var activeOrQueuedPaths = new HashSet<string>(
+                    _queueService.GetSnapshots()
+                        .Where(j => j.State == JobState.Queued || JobStateMachine.IsActiveState(j.State))
+                        .Select(j => NormalizePathSafe(j.InputPath)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                int enqueued = 0;
+                var skippedDuplicates = new List<string>();
+                foreach (DocumentItemViewModel doc in Documents.ToList())
+                {
+                    string normPath = NormalizePathSafe(doc.FullPath);
+                    if (!activeOrQueuedPaths.Add(normPath))
+                    {
+                        skippedDuplicates.Add(doc.FileName);
+                        continue;
+                    }
+
+                    await _queueService.EnqueueAsync(new EnqueueJobCommand(
+                        InputPath: doc.FullPath,
+                        InputSize: doc.FileSizeBytes,
+                        InputModifiedUtc: File.Exists(doc.FullPath) ? new DateTimeOffset(File.GetLastWriteTimeUtc(doc.FullPath), TimeSpan.Zero) : null,
+                        InputPageCount: doc.PageCount,
+                        OutputFolder: OutputFolder,
+                        Options: options,
+                        Provider: providerCfg,
+                        ProviderDisplayName: SelectedProvider.DisplayName), CancellationToken.None);
+                    enqueued++;
+                }
+
+                if (enqueued > 0)
+                {
+                    Documents.Clear();
+                }
+
+                if (enqueued > 0 && skippedDuplicates.Count == 0)
+                {
+                    string msg = $"{enqueued}개 문서를 대기열에 추가함";
+                    ShowNotification("대기열 추가", msg, isWarning: false);
+                    StatusMessage = $"{msg}. [작업 대기열]에서 진행 상태를 확인하세요.";
+                    _shellViewModel.UpdateActiveJobSummary(msg);
+                }
+                else if (enqueued > 0 && skippedDuplicates.Count > 0)
+                {
+                    string msg = $"{enqueued}개 문서를 대기열에 추가함 (이미 대기·실행 중인 {skippedDuplicates.Count}개 건너뜀: {string.Join(", ", skippedDuplicates)})";
+                    ShowNotification("일부 중복 건너뜀", msg, isWarning: true);
+                    StatusMessage = msg;
+                    _shellViewModel.UpdateActiveJobSummary($"{enqueued}개 문서를 대기열에 추가함");
+                }
+                else if (skippedDuplicates.Count > 0)
+                {
+                    string msg = $"이미 대기 중이거나 실행 중인 문서입니다: {string.Join(", ", skippedDuplicates)}";
+                    ShowNotification("중복 작업 건너뜀", msg, isWarning: true);
+                    StatusMessage = msg;
+                }
+
+                RefreshQueueProgressNow();
+                return;
             }
-
-            var providerCfg = new TranslationProviderConfig(
-                SettingsService.DefaultSiliconFlowProfileId,
-                SelectedProvider.EngineType,
-                new Dictionary<string, JsonElement>(),
-                secretRefs);
-
-            int enqueued = 0;
-            foreach (DocumentItemViewModel doc in Documents.ToList())
+            finally
             {
-                await _queueService.EnqueueAsync(new EnqueueJobCommand(
-                    InputPath: doc.FullPath,
-                    InputSize: doc.FileSizeBytes,
-                    InputModifiedUtc: File.Exists(doc.FullPath) ? new DateTimeOffset(File.GetLastWriteTimeUtc(doc.FullPath), TimeSpan.Zero) : null,
-                    InputPageCount: doc.PageCount,
-                    OutputFolder: OutputFolder,
-                    Options: options,
-                    Provider: providerCfg,
-                    ProviderDisplayName: SelectedProvider.DisplayName), CancellationToken.None);
-                enqueued++;
+                IsEnqueueing = false;
             }
-
-            StatusMessage = $"{enqueued}개 작업을 대기열에 추가했습니다. [작업 대기열]에서 진행 상태를 확인하세요.";
-            _shellViewModel.UpdateActiveJobSummary($"대기열에 {enqueued}개 작업 추가됨");
-            return;
         }
 
         string jobId = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
@@ -443,10 +593,32 @@ public sealed partial class TranslateViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsTranslating))]
     private async Task CancelTranslationAsync()
     {
+        if (_queueService is not null && !string.IsNullOrEmpty(_activeQueueJobId))
+        {
+            StatusMessage = "취소 요청 중...";
+            await _queueService.CancelAsync(_activeQueueJobId, CancellationToken.None);
+            return;
+        }
+
         ITranslationSession? session = _activeSession;
         if (session is null) return;
         StatusMessage = "취소 요청 중...";
         await session.RequestCancelAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+    }
+
+    private void ShowNotification(string title, string message, bool isWarning)
+    {
+        NotificationTitle = title;
+        NotificationMessage = message;
+        IsNotificationWarning = isWarning;
+        IsNotificationOpen = true;
+        NotificationRequested?.Invoke(title, message, isWarning);
+    }
+
+    private static string NormalizePathSafe(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
     }
 
     private TranslationOptions BuildCurrentOptions()

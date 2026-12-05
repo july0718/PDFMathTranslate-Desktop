@@ -16,6 +16,26 @@ public partial class TranslatePage : Page
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = viewModel;
+        _viewModel.NotificationRequested += OnNotificationRequested;
+    }
+
+    private void OnNotificationRequested(string title, string message, bool isWarning)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (Window.GetWindow(this) is MainWindow main)
+            {
+                main.ShowSnackbar(title, message, isWarning);
+            }
+        });
+    }
+
+    private void OnNavigateToQueueClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow main)
+        {
+            main.NavigateToQueue();
+        }
     }
 
     private async void OnAddFilesClick(object sender, RoutedEventArgs e)

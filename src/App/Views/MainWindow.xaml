@@ -62,6 +62,10 @@
             </ui:NavigationView.FooterMenuItems>
         </ui:NavigationView>
 
+        <ui:SnackbarPresenter x:Name="RootSnackbarPresenter"
+                              Grid.Row="1"
+                              Panel.ZIndex="100" />
+
         <Border Grid.Row="2"
                 Padding="12,6"
                 BorderThickness="0,1,0,0"

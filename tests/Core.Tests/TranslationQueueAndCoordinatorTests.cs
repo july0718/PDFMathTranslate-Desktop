@@ -226,4 +226,50 @@ public sealed class TranslationQueueAndCoordinatorTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
         }
     }
+
+    [Fact]
+    public async Task JobCoordinator_ActivityCallback_UpdatesOnEveryStateTransition()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-act-trans-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var observedStates = new List<string>();
+            var gate = new object();
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await using var coord = new JobCoordinator(
+                new InMemoryJobStore(),
+                new EmptySecretStore(),
+                new GatedFakeBackend(),
+                new FixedClock(),
+                NullJobEventLog.Instance,
+                (r, _, _) => new[] { r.MonoPath! },
+                Path.Combine(tempDir, "jobs"),
+                maxConcurrentJobs: 1,
+                activityCallback: active =>
+                {
+                    lock (gate)
+                    {
+                        observedStates.Add(active.Count == 0 ? "Idle" : active[0].State.ToString());
+                    }
+                    if (active.Count == 0) done.TrySetResult(true);
+                });
+
+            await coord.EnqueueAsync(MakeCmd("state-check.pdf", 0, tempDir), CancellationToken.None);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            lock (gate)
+            {
+                Assert.Contains("Starting", observedStates);
+                Assert.Contains("Running", observedStates);
+                Assert.Contains("Finalizing", observedStates);
+                Assert.Equal("Idle", observedStates[^1]);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
 }
