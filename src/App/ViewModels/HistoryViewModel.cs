@@ -1,0 +1,62 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using PDFMathTranslate.Core.Domain;
+using PDFMathTranslate.Core.Services;
+
+namespace PDFMathTranslate.App.ViewModels;
+
+public sealed record HistoryItemViewModel(
+    string JobId,
+    string FileName,
+    string InputPath,
+    JobState State,
+    string StateDisplay,
+    string ProviderDisplayName,
+    string OutputFolder,
+    string FinishedAtDisplay,
+    string? ErrorSummary);
+
+public sealed partial class HistoryViewModel : ObservableObject
+{
+    private readonly HistoryService _historyService;
+
+    public ObservableCollection<HistoryItemViewModel> Items { get; } = new();
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    public HistoryViewModel(HistoryService historyService)
+    {
+        _historyService = historyService;
+    }
+
+    [RelayCommand]
+    public async Task RefreshAsync()
+    {
+        IReadOnlyList<TranslationJobSnapshot> records = await _historyService.SearchAsync(SearchQuery, 200, CancellationToken.None);
+        Items.Clear();
+        foreach (TranslationJobSnapshot r in records)
+        {
+            Items.Add(new HistoryItemViewModel(
+                JobId: r.Id,
+                FileName: Path.GetFileName(r.InputPath),
+                InputPath: r.InputPath,
+                State: r.State,
+                StateDisplay: r.State.ToString(),
+                ProviderDisplayName: r.ProviderDisplayName,
+                OutputFolder: r.OutputFolder,
+                FinishedAtDisplay: (r.FinishedAt ?? r.EnqueuedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                ErrorSummary: r.Error?.Detail));
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteRecordAsync(HistoryItemViewModel? item)
+    {
+        if (item is null) return;
+        await _historyService.DeleteRecordAsync(item.JobId, CancellationToken.None);
+        Items.Remove(item);
+    }
+}

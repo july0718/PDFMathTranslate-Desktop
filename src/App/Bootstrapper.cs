@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PDFMathTranslate.App.Services;
 using PDFMathTranslate.App.ViewModels;
 using PDFMathTranslate.App.Views;
 using PDFMathTranslate.Core.Abstractions;
@@ -13,6 +14,7 @@ using PDFMathTranslate.Core.Services;
 using PDFMathTranslate.Infrastructure;
 using PDFMathTranslate.Infrastructure.Backend;
 using PDFMathTranslate.Infrastructure.Files;
+using PDFMathTranslate.Infrastructure.Lifecycle;
 using PDFMathTranslate.Infrastructure.Logging;
 using PDFMathTranslate.Infrastructure.Persistence;
 using Wpf.Ui.Abstractions;
@@ -86,6 +88,10 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<DocumentService>();
         builder.Services.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore(userDataRoot));
         builder.Services.AddSingleton<ISecretStore>(_ => new DpapiSecretStore(userDataRoot));
+        builder.Services.AddSingleton<IJobStore>(_ => new SqliteJobStore(userDataRoot));
+        builder.Services.AddSingleton<IJobEventLog, RedactedJobEventLog>();
+        builder.Services.AddSingleton(_ => new ActivityRegistry(installRoot, userDataRoot));
+        builder.Services.AddSingleton<IActivityGate>(_ => new ActivityGate(installRoot, userDataRoot));
         builder.Services.AddSingleton(sp => new SettingsService(sp.GetRequiredService<ISettingsStore>()));
         builder.Services.AddSingleton<OutputMover>();
         builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot, engine));
@@ -107,6 +113,57 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton(sp =>
         {
             var mover = sp.GetRequiredService<OutputMover>();
+            var activity = sp.GetRequiredService<ActivityRegistry>();
+            var shellVm = sp.GetRequiredService<ShellViewModel>();
+            return new JobCoordinator(
+                sp.GetRequiredService<IJobStore>(),
+                sp.GetRequiredService<ISecretStore>(),
+                backend,
+                sp.GetRequiredService<IClock>(),
+                sp.GetRequiredService<IJobEventLog>(),
+                (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
+                jobsWorkRoot,
+                maxConcurrentJobs: 1,
+                activityCallback: activeJobs =>
+                {
+                    var entries = activeJobs.Select(j => new ActivityRegistry.ActiveJobEntry
+                    {
+                        Id = j.Id,
+                        State = j.State.ToString(),
+                        Since = (j.StartedAt ?? j.EnqueuedAt).ToString("O")
+                    }).ToList();
+                    activity.UpdateActivity(entries, legacyWebUiActive: false);
+                    if (activeJobs.Count > 0)
+                    {
+                        var top = activeJobs[0];
+                        shellVm.UpdateActiveJobSummary(
+                            $"번역 중: {Path.GetFileName(top.InputPath)} {top.ProgressOverall ?? 0:F0}% ({StageNameLocalizer.Localize(top.ProgressStage)})");
+                    }
+                    else
+                    {
+                        shellVm.UpdateActiveJobSummary(string.Empty);
+                    }
+                });
+        });
+
+        builder.Services.AddSingleton(sp =>
+        {
+            var mover = sp.GetRequiredService<OutputMover>();
+            return new JobRecovery(
+                sp.GetRequiredService<IJobStore>(),
+                sp.GetRequiredService<IPdfInspector>(),
+                (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
+                sp.GetRequiredService<IClock>(),
+                jobsWorkRoot);
+        });
+
+        builder.Services.AddSingleton<TranslationQueueService>();
+        builder.Services.AddSingleton<HistoryService>();
+        builder.Services.AddSingleton<IUiRefreshTimer>(_ => new WpfDispatcherRefreshTimer(TimeSpan.FromMilliseconds(250)));
+
+        builder.Services.AddSingleton(sp =>
+        {
+            var mover = sp.GetRequiredService<OutputMover>();
             return new TranslateViewModel(
                 sp.GetRequiredService<DocumentService>(),
                 sp.GetRequiredService<SettingsService>(),
@@ -114,11 +171,20 @@ public sealed class Bootstrapper : IAsyncDisposable
                 backend,
                 (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
                 sp.GetRequiredService<ShellViewModel>(),
-                jobsWorkRoot);
+                jobsWorkRoot,
+                sp.GetRequiredService<TranslationQueueService>());
         });
+
+        builder.Services.AddSingleton(sp => new QueueViewModel(
+            sp.GetRequiredService<TranslationQueueService>(),
+            sp.GetRequiredService<IUiRefreshTimer>(),
+            jobsWorkRoot));
+        builder.Services.AddSingleton<HistoryViewModel>();
 
         builder.Services.AddSingleton<INavigationViewPageProvider, DiNavigationViewPageProvider>();
         builder.Services.AddSingleton<TranslatePage>();
+        builder.Services.AddSingleton<QueuePage>();
+        builder.Services.AddSingleton<HistoryPage>();
         builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 
@@ -143,10 +209,33 @@ public sealed class Bootstrapper : IAsyncDisposable
         await _host.StartAsync(ct);
         var settingsService = _host.Services.GetRequiredService<SettingsService>();
         await settingsService.LoadAsync(ct);
+
+        var jobStore = _host.Services.GetRequiredService<IJobStore>();
+        await jobStore.InitializeAsync(ct);
+
+        var recovery = _host.Services.GetRequiredService<JobRecovery>();
+        JobRecoverySummary summary = await recovery.RunAsync(ct);
+
+        var coordinator = _host.Services.GetRequiredService<JobCoordinator>();
+        coordinator.LoadRecoveredJobs(summary.LoadedJobs, pauseQueueIfQueuedPresent: true);
     }
 
     public async ValueTask DisposeAsync()
     {
+        try
+        {
+            var coordinator = _host.Services.GetService<JobCoordinator>();
+            if (coordinator is not null) await coordinator.DisposeAsync();
+        }
+        catch { }
+
+        try
+        {
+            var activity = _host.Services.GetService<ActivityRegistry>();
+            activity?.Dispose();
+        }
+        catch { }
+
         try
         {
             await _host.StopAsync(TimeSpan.FromSeconds(2));

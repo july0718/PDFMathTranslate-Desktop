@@ -43,6 +43,7 @@ public sealed partial class TranslateViewModel : ObservableObject
     private readonly MoveOutputsDelegate _moveOutputs;
     private readonly ShellViewModel _shellViewModel;
     private readonly string _jobsWorkRoot;
+    private readonly TranslationQueueService? _queueService;
     private ITranslationSession? _activeSession;
 
     public ObservableCollection<DocumentItemViewModel> Documents { get; } = new();
@@ -138,7 +139,8 @@ public sealed partial class TranslateViewModel : ObservableObject
         ITranslationBackend? backend,
         MoveOutputsDelegate moveOutputs,
         ShellViewModel shellViewModel,
-        string jobsWorkRoot)
+        string jobsWorkRoot,
+        TranslationQueueService? queueService = null)
     {
         _documentService = documentService;
         _settingsService = settingsService;
@@ -147,6 +149,7 @@ public sealed partial class TranslateViewModel : ObservableObject
         _moveOutputs = moveOutputs;
         _shellViewModel = shellViewModel;
         _jobsWorkRoot = jobsWorkRoot;
+        _queueService = queueService;
 
         _selectedProvider = Providers[0];
         _outputFolder = settingsService.Current.Translation.OutputFolder;
@@ -311,6 +314,41 @@ public sealed partial class TranslateViewModel : ObservableObject
                 OutputFolder = OutputFolder
             }
         }, CancellationToken.None);
+
+        // Phase 4: when TranslationQueueService is wired, enqueue all added documents into the persistent queue
+        if (_queueService is not null)
+        {
+            var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
+            {
+                secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+            }
+
+            var providerCfg = new TranslationProviderConfig(
+                SettingsService.DefaultSiliconFlowProfileId,
+                SelectedProvider.EngineType,
+                new Dictionary<string, JsonElement>(),
+                secretRefs);
+
+            int enqueued = 0;
+            foreach (DocumentItemViewModel doc in Documents.ToList())
+            {
+                await _queueService.EnqueueAsync(new EnqueueJobCommand(
+                    InputPath: doc.FullPath,
+                    InputSize: doc.FileSizeBytes,
+                    InputModifiedUtc: File.Exists(doc.FullPath) ? new DateTimeOffset(File.GetLastWriteTimeUtc(doc.FullPath), TimeSpan.Zero) : null,
+                    InputPageCount: doc.PageCount,
+                    OutputFolder: OutputFolder,
+                    Options: options,
+                    Provider: providerCfg,
+                    ProviderDisplayName: SelectedProvider.DisplayName), CancellationToken.None);
+                enqueued++;
+            }
+
+            StatusMessage = $"{enqueued}개 작업을 대기열에 추가했습니다. [작업 대기열]에서 진행 상태를 확인하세요.";
+            _shellViewModel.UpdateActiveJobSummary($"대기열에 {enqueued}개 작업 추가됨");
+            return;
+        }
 
         string jobId = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
         string jobOutDir = Path.Combine(_jobsWorkRoot, jobId, "out");

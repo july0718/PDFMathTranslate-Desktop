@@ -34,10 +34,10 @@
                                        TargetPageType="{x:Type views:TranslatePage}"
                                        Icon="{ui:SymbolIcon Document24}" />
                 <ui:NavigationViewItem Content="작업 대기열"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:QueuePage}"
                                        Icon="{ui:SymbolIcon TaskListSquareLtr24}" />
                 <ui:NavigationViewItem Content="번역 기록"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:HistoryPage}"
                                        Icon="{ui:SymbolIcon History24}" />
                 <ui:NavigationViewItem Content="PDF 뷰어"
                                        TargetPageType="{x:Type views:PlaceholderPage}"
