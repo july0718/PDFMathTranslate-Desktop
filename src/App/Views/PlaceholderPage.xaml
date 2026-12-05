@@ -1,0 +1,18 @@
+<Page x:Class="PDFMathTranslate.App.Views.PlaceholderPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Title="Placeholder">
+    <Grid Margin="24">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock Text="PDFMathTranslate Desktop v2 Shell"
+                       FontSize="20"
+                       FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="Phase 1 셸 골격이 준비되었습니다."
+                       Margin="0,8,0,0"
+                       FontSize="14"
+                       Opacity="0.75"
+                       HorizontalAlignment="Center" />
+        </StackPanel>
+    </Grid>
+</Page>
