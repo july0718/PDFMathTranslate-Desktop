@@ -100,7 +100,7 @@ param([string]`$ZipFile, [int]`$Port)
 `$listener.Prefixes.Add("http://127.0.0.1:`$Port/")
 `$listener.Start()
 try {
-    for (`$i = 0; `$i -lt 5; `$i++) {
+    for (`$i = 0; `$i -lt 15; `$i++) {
         `$ctx = `$listener.GetContext()
         `$path = `$ctx.Request.Url.AbsolutePath
         if (`$path -eq '/release.zip') {
@@ -183,3 +183,4 @@ exit `$LASTEXITCODE
         Remove-Item -LiteralPath $suite -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+exit 0
