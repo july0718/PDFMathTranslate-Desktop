@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
 namespace PDFMathTranslate.Infrastructure.Logging;
@@ -11,15 +10,12 @@ public sealed class AppFileLoggerProvider : ILoggerProvider
 {
     private readonly string _logDir;
     private readonly object _gate = new();
-    private readonly string _userProfile;
+    private readonly LogRedactor _redactor;
 
-    private static readonly Regex BearerRegex = new(@"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", RegexOptions.Compiled);
-    private static readonly Regex SkKeyRegex = new(@"\bsk-[A-Za-z0-9\-_]{12,}\b", RegexOptions.Compiled);
-
-    public AppFileLoggerProvider(string logDir)
+    public AppFileLoggerProvider(string logDir, LogRedactor? redactor = null)
     {
         _logDir = logDir;
-        _userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        _redactor = redactor ?? new LogRedactor();
         Directory.CreateDirectory(_logDir);
     }
 
@@ -27,8 +23,8 @@ public sealed class AppFileLoggerProvider : ILoggerProvider
 
     internal void WriteLine(LogLevel level, string category, string message, Exception? exception)
     {
-        string sanitized = Redact(message);
-        string? exText = exception is null ? null : Redact(exception.ToString());
+        string sanitized = _redactor.Redact(message);
+        string? exText = exception is null ? null : _redactor.Redact(exception.ToString());
         string timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz");
         string line = exText is null
             ? $"[{timestamp}] [{level}] [{category}] {sanitized}{Environment.NewLine}"
@@ -46,18 +42,6 @@ public sealed class AppFileLoggerProvider : ILoggerProvider
                 // Logging must never crash the desktop application.
             }
         }
-    }
-
-    private string Redact(string input)
-    {
-        if (string.IsNullOrEmpty(input)) return input;
-        string result = BearerRegex.Replace(input, "$1[REDACTED]");
-        result = SkKeyRegex.Replace(result, "[REDACTED]");
-        if (!string.IsNullOrEmpty(_userProfile))
-        {
-            result = result.Replace(_userProfile, "<USER>", StringComparison.OrdinalIgnoreCase);
-        }
-        return result;
     }
 
     public void Dispose()

@@ -7,4 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\backend\pmt_bridge\error_patterns.json" LogicalName="PDFMathTranslate.Core.error_patterns.json" />
+  </ItemGroup>
 </Project>
