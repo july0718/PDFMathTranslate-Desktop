@@ -32,6 +32,7 @@ class Integration
         {
             Ready(a);
             Assert(a.OwnsServer, "cold start owns job");
+            Assert(a.IsTranslationBusy(), "active Gradio queue_size detected as busy");
             int[] pids = Pids();
             Ready(b);
             Assert(!b.OwnsServer && Pids()[0] == pids[0], "reattach same server without ownership");

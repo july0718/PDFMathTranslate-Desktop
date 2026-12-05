@@ -5,23 +5,34 @@ param(
     [string]$DesktopDirectory = [Environment]::GetFolderPath('DesktopDirectory'),
     [string]$StartMenuDirectory = [Environment]::GetFolderPath('Programs'),
     [string]$AppDir,
-    [string]$DownloadUrl = 'https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/download/v2.10.2/pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip',
-    [string]$ExpectedSha256 = '7AC1811B0F82078A86BCCE88E185EFFF75FC55A3752C7F9C015186E5214B3C0B',
+    [ValidateSet('Stable', 'Latest', 'Specific')][string]$EngineChannel = 'Stable',
+    [string]$EngineVersion,
+    [string]$ApiBaseUrl = 'https://api.github.com',
+    [string]$DownloadUrl,
+    [string]$ExpectedSha256,
     [switch]$AutoDownload,
+    [switch]$Upgrade,
     [switch]$SkipWebView2Check,
     [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
-$releaseTag = 'v2.10.2'
-$releaseName = 'pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64'
-$releaseAsset = $releaseName + '.zip'
-$releasePageUrl = 'https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/tag/' + $releaseTag
 $webView2DownloadUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 $launcher = 'PDFMathTranslate-Desktop.exe'
-$appFiles = @($launcher, 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')
-$relativeEngine = 'runtime\pdf2zh\pdf2zh.exe'
+$manifestName = 'engine-manifest.json'
+$appFiles = @($launcher, $manifestName, 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')
 $marker = 'desktop-install.json'
+
+# Built-in fallback defaults (overridden by engine-manifest.json when present)
+$appVersion = '1.1.0'
+$engineRepo = 'PDFMathTranslate-next/PDFMathTranslate-next'
+$stableTag = 'v2.10.2'
+$stableBabelDoc = 'v0.7.1'
+$stableReleaseName = 'pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64'
+$stableAsset = $stableReleaseName + '.zip'
+$stableDownloadUrl = 'https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/download/v2.10.2/pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip'
+$stableSha256 = '7AC1811B0F82078A86BCCE88E185EFFF75FC55A3752C7F9C015186E5214B3C0B'
+$knownCompatibility = @{ 'v2.10.2' = 'Compatible' }
 
 function Get-FullPath([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { throw '폴더 경로를 확인해 주세요.' }
@@ -34,6 +45,27 @@ function Resolve-AppDir {
     $repoBuild = Join-Path (Split-Path -Parent $PSScriptRoot) 'build'
     if ([IO.File]::Exists((Join-Path $repoBuild $launcher))) { return $repoBuild }
     return $PSScriptRoot
+}
+
+function Import-Manifest([string]$ResolvedAppDir) {
+    $path = Join-Path $ResolvedAppDir $manifestName
+    if (-not [IO.File]::Exists($path)) { return }
+    $m = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+    if ($m.desktopAppVersion) { $script:appVersion = [string]$m.desktopAppVersion }
+    if ($m.engineRepo) { $script:engineRepo = [string]$m.engineRepo }
+    if ($m.stableEngine) {
+        if ($m.stableEngine.tag) { $script:stableTag = [string]$m.stableEngine.tag }
+        if ($m.stableEngine.babelDocVersion) { $script:stableBabelDoc = [string]$m.stableEngine.babelDocVersion }
+        if ($m.stableEngine.releaseName) { $script:stableReleaseName = [string]$m.stableEngine.releaseName }
+        if ($m.stableEngine.assetName) { $script:stableAsset = [string]$m.stableEngine.assetName }
+        if ($m.stableEngine.downloadUrl) { $script:stableDownloadUrl = [string]$m.stableEngine.downloadUrl }
+        if ($m.stableEngine.sha256) { $script:stableSha256 = ([string]$m.stableEngine.sha256).Trim().ToUpperInvariant() }
+    }
+    if ($m.knownCompatibility) {
+        foreach ($prop in $m.knownCompatibility.PSObject.Properties) {
+            $script:knownCompatibility[$prop.Name] = [string]$prop.Value
+        }
+    }
 }
 
 function Test-WebView2Runtime {
@@ -54,14 +86,106 @@ function Test-WebView2Runtime {
     return $null
 }
 
+function Parse-Sha256Digest([string]$Digest) {
+    if ([string]::IsNullOrWhiteSpace($Digest)) { return $null }
+    $s = $Digest.Trim()
+    if ($s.StartsWith('sha256:', [StringComparison]::OrdinalIgnoreCase)) { $s = $s.Substring(7).Trim() }
+    if ($s -match '^[0-9a-fA-F]{64}$') { return $s.ToUpperInvariant() }
+    return $null
+}
+
+function Parse-Semver([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    if ($Text -match '(\d+)\.(\d+)(?:\.(\d+))?') {
+        $patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+        return New-Object Version ([int]$Matches[1]), ([int]$Matches[2]), $patch
+    }
+    return $null
+}
+
+function Select-CompatibleAsset($ReleaseObj) {
+    if (-not $ReleaseObj -or -not $ReleaseObj.assets) { return $null }
+    $best = $null
+    $bestBabel = $null
+    foreach ($asset in $ReleaseObj.assets) {
+        $name = [string]$asset.name
+        $lower = $name.ToLowerInvariant()
+        if (-not ($lower.StartsWith('pdf2zh') -and $lower.EndsWith('.zip') -and $lower.Contains('win64') -and $lower.Contains('with-assets'))) {
+            continue
+        }
+        $babelVer = $null
+        if ($name -match 'BabelDOC[-_](v?\d+(?:\.\d+)*)') {
+            $babelVer = Parse-Semver $Matches[1]
+        }
+        if ($null -eq $best -or ($babelVer -and (-not $bestBabel -or $babelVer -gt $bestBabel))) {
+            $best = $asset
+            $bestBabel = $babelVer
+        }
+    }
+    return $best
+}
+
+function Get-GitHubReleaseTarget([string]$Channel, [string]$Tag) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $base = $ApiBaseUrl.TrimEnd('/')
+    $headers = @{ 'User-Agent' = "PDFMathTranslate-Desktop-Installer/$appVersion"; 'Accept' = 'application/vnd.github+json' }
+
+    if ($Channel -eq 'Latest') {
+        $url = "$base/repos/$engineRepo/releases/latest"
+        Write-Host "공식 최신 정식 릴리스 조회 중: $url"
+        $rel = Invoke-RestMethod -Uri $url -Headers $headers -TimeoutSec 20
+        if ($rel.draft -or $rel.prerelease) { throw '최신 릴리스가 정식 배포본이 아닙니다(Draft 또는 Prerelease).' }
+    } elseif ($Channel -eq 'Specific') {
+        if ([string]::IsNullOrWhiteSpace($Tag)) { throw '-EngineVersion에 설치할 버전 태그(예: v2.10.2)를 지정해 주세요.' }
+        $normTag = $Tag.Trim()
+        if (-not $normTag.StartsWith('v', [StringComparison]::OrdinalIgnoreCase)) { $normTag = 'v' + $normTag }
+        $url = "$base/repos/$engineRepo/releases/tags/$([Uri]::EscapeDataString($normTag))"
+        Write-Host "지정 버전 릴리스 조회 중: $url"
+        $rel = Invoke-RestMethod -Uri $url -Headers $headers -TimeoutSec 20
+        if ($rel.draft) { throw "지정한 릴리스($normTag)는 Draft 상태입니다." }
+    } else {
+        return @{
+            Tag = $stableTag
+            BabelDocVersion = $stableBabelDoc
+            AssetName = $stableAsset
+            DownloadUrl = if ($DownloadUrl) { $DownloadUrl } else { $stableDownloadUrl }
+            Sha256 = if ($ExpectedSha256) { Parse-Sha256Digest $ExpectedSha256 } else { $stableSha256 }
+            Compatibility = 'Compatible'
+        }
+    }
+
+    $asset = Select-CompatibleAsset $rel
+    if (-not $asset) {
+        throw "릴리스 $($rel.tag_name)에서 호환 가능한 Windows x64 with-assets 배포본을 찾을 수 없습니다."
+    }
+    $digest = Parse-Sha256Digest ([string]$asset.digest)
+    if (-not $digest -and $rel.tag_name -eq $stableTag) { $digest = $stableSha256 }
+    if (-not $digest) {
+        throw "릴리스 $($rel.tag_name)의 자산($($asset.name))에 신뢰 가능한 SHA-256 무결성 검증 정보가 없어 자동 설치를 중단합니다."
+    }
+    $babel = ''
+    if ([string]$asset.name -match 'BabelDOC[-_](v?\d+(?:\.\d+)*)') {
+        $babel = if ($Matches[1].StartsWith('v')) { $Matches[1] } else { 'v' + $Matches[1] }
+    }
+    $compat = if ($knownCompatibility.ContainsKey([string]$rel.tag_name)) { $knownCompatibility[[string]$rel.tag_name] } else { 'Unverified' }
+    return @{
+        Tag = [string]$rel.tag_name
+        BabelDocVersion = $babel
+        AssetName = [string]$asset.name
+        DownloadUrl = [string]$asset.browser_download_url
+        Sha256 = $digest
+        Compatibility = $compat
+    }
+}
+
 function Find-LocalSource {
     if ($SourcePath) {
         return (Get-Item -LiteralPath $SourcePath -ErrorAction Stop).FullName
     }
-    $localZip = Join-Path $PSScriptRoot $releaseAsset
+    $localZip = Join-Path $PSScriptRoot $stableAsset
     if ([IO.File]::Exists($localZip)) { return $localZip }
 
-    $desktopExe = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($releaseName + '\pdf2zh\pdf2zh.exe')
+    $desktopExe = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($stableReleaseName + '\pdf2zh\pdf2zh.exe')
     if ([IO.File]::Exists($desktopExe)) { return $desktopExe }
 
     $downloads = @(Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads')
@@ -72,7 +196,7 @@ function Find-LocalSource {
 
     foreach ($suffix in @('\pdf2zh\pdf2zh.exe', '.zip')) {
         foreach ($folder in $downloads) {
-            $candidate = Join-Path $folder ($releaseName + $suffix)
+            $candidate = Join-Path $folder ($stableReleaseName + $suffix)
             if ([IO.File]::Exists($candidate)) { return $candidate }
         }
     }
@@ -80,6 +204,10 @@ function Find-LocalSource {
 }
 
 function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$Sha256) {
+    $expected = Parse-Sha256Digest $Sha256
+    if (-not $expected) {
+        throw '신뢰 가능한 SHA-256 무결성 검증 정보가 없어 자동 다운로드를 중단합니다.'
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $maxAttempts = 3
     $lastError = $null
@@ -93,7 +221,7 @@ function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$S
         try {
             Write-Host "공식 배포본 다운로드 중: $Url"
             $request = [Net.HttpWebRequest]::Create($Url)
-            $request.UserAgent = 'PDFMathTranslate-Desktop-Installer/1.0'
+            $request.UserAgent = "PDFMathTranslate-Desktop-Installer/$appVersion"
             $request.Timeout = 30000
             $request.ReadWriteTimeout = 60000
             $request.AllowAutoRedirect = $true
@@ -135,15 +263,13 @@ function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$S
                 $response.Dispose()
             }
 
-            if (-not [string]::IsNullOrWhiteSpace($Sha256)) {
-                Write-Host '다운로드 파일 무결성(SHA-256) 검증 중...'
-                $actualHash = (Get-FileHash -LiteralPath $DestinationZip -Algorithm SHA256).Hash
-                if ($actualHash -ne $Sha256.Trim().ToUpperInvariant()) {
-                    [IO.File]::Delete($DestinationZip)
-                    throw "다운로드한 파일의 SHA-256 해시가 공식 배포본과 일치하지 않습니다. (예상: $($Sha256.Trim().ToUpperInvariant()), 실제: $actualHash)"
-                }
-                Write-Host "무결성 검증 통과 (SHA-256: $actualHash)"
+            Write-Host '다운로드 파일 무결성(SHA-256) 검증 중...'
+            $actualHash = (Get-FileHash -LiteralPath $DestinationZip -Algorithm SHA256).Hash
+            if ($actualHash -ne $expected) {
+                [IO.File]::Delete($DestinationZip)
+                throw "다운로드한 파일의 SHA-256 해시가 공식 배포본과 일치하지 않습니다. (예상: $expected, 실제: $actualHash)"
             }
+            Write-Host "무결성 검증 통과 (SHA-256: $actualHash)"
             return
         } catch {
             Write-Progress -Activity 'PDFMathTranslate 공식 배포본 다운로드 중' -Completed
@@ -155,51 +281,95 @@ function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$S
         }
     }
 
-    throw "공식 배포본 다운로드에 실패했습니다 ($lastError). 네트워크 상태를 확인하거나 다음 주소에서 '$releaseAsset'을 직접 다운로드한 뒤 -SourcePath 또는 파일 선택으로 수동 설치해 주세요: $releasePageUrl"
+    throw "공식 배포본 다운로드에 실패했습니다 ($lastError). 네트워크 상태를 확인하거나 GitHub Releases(https://github.com/$engineRepo/releases)에서 직접 다운로드한 뒤 -SourcePath로 수동 설치해 주세요."
 }
 
 function Select-OrDownloadSource([string]$DownloadTempDir) {
-    $local = Find-LocalSource
-    if ($local) {
-        Write-Host "기존 호환 원본 발견: $local"
-        return @{ Path = $local; Downloaded = $false }
+    if ($SourcePath) {
+        $found = Find-LocalSource
+        Write-Host "지정 원본 사용: $found"
+        return @{ Path = $found; Tag = $null; BabelDoc = $null }
     }
 
     if ($NonInteractive) {
-        if ($AutoDownload) {
+        if ($AutoDownload -or $EngineChannel -ne 'Stable' -or $EngineVersion) {
+            $ch = if ($EngineVersion) { 'Specific' } else { $EngineChannel }
+            $target = Get-GitHubReleaseTarget -Channel $ch -Tag $EngineVersion
+            if ($target.Compatibility -ne 'Compatible') {
+                Write-Warning "주의: $($target.Tag) 버전은 호환성 $($target.Compatibility) 상태입니다."
+            }
             [void][IO.Directory]::CreateDirectory($DownloadTempDir)
-            $zipPath = Join-Path $DownloadTempDir $releaseAsset
-            Invoke-EngineDownload -Url $DownloadUrl -DestinationZip $zipPath -Sha256 $ExpectedSha256
-            return @{ Path = $zipPath; Downloaded = $true }
+            $zipPath = Join-Path $DownloadTempDir $target.AssetName
+            Invoke-EngineDownload -Url $target.DownloadUrl -DestinationZip $zipPath -Sha256 $target.Sha256
+            return @{ Path = $zipPath; Tag = $target.Tag; BabelDoc = $target.BabelDocVersion }
         }
-        throw "배포본을 찾을 수 없습니다. -SourcePath에 기존 pdf2zh.exe 또는 with-assets ZIP 경로를 지정하거나 -AutoDownload를 사용해 주세요."
+        $local = Find-LocalSource
+        if ($local) {
+            Write-Host "기존 호환 원본 발견: $local"
+            return @{ Path = $local; Tag = $null; BabelDoc = $null }
+        }
+        throw '배포본을 찾을 수 없습니다. -SourcePath로 기존 배포본을 지정하거나 -AutoDownload를 사용해 주세요.'
     }
 
+    $local = Find-LocalSource
     Write-Host ''
-    Write-Host "로컬에서 호환되는 PDFMathTranslate 원본($releaseName)을 찾지 못했습니다."
-    Write-Host "공식 GitHub Release($releaseTag, 약 579 MB)에서 자동 다운로드할 수 있습니다."
-    Write-Host "  출처: $releasePageUrl"
+    Write-Host "=== PDFMathTranslate Desktop v$appVersion 설치 방식 선택 ==="
+    Write-Host "  [1] 권장 안정 버전 자동 설치 ($stableTag / BabelDOC $stableBabelDoc) [기본]"
+    Write-Host '  [2] 공식 최신 정식 버전 자동 설치 (호환성 미검증 시 경고)'
+    Write-Host '  [3] 특정 버전 태그 선택 설치 (예: v2.10.2)'
+    if ($local) {
+        Write-Host "  [4] 기존 로컬 원본 재사용 ($local)"
+    } else {
+        Write-Host '  [4] 기존 로컬 pdf2zh.exe 또는 폴더 선택'
+    }
+    Write-Host '  [5] 로컬 ZIP 파일로 수동 설치'
+    Write-Host '  [C] 취소'
     Write-Host ''
-    $choice = Read-Host '진행 방법을 선택해 주세요 [D] 공식 배포본 자동 다운로드 (기본) / [B] 직접 파일 선택 / [C] 취소'
-    if ([string]::IsNullOrWhiteSpace($choice)) { $choice = 'D' }
+    $defaultChoice = if ($local) { '4' } else { '1' }
+    $choice = Read-Host "선택해 주세요 (기본: $defaultChoice)"
+    if ([string]::IsNullOrWhiteSpace($choice)) { $choice = $defaultChoice }
     $choice = $choice.Trim().ToUpperInvariant()
 
-    if ($choice -eq 'D' -or $choice -eq 'Y') {
+    if ($choice -eq '1') {
+        $target = Get-GitHubReleaseTarget -Channel 'Stable' -Tag $null
         [void][IO.Directory]::CreateDirectory($DownloadTempDir)
-        $zipPath = Join-Path $DownloadTempDir $releaseAsset
-        Invoke-EngineDownload -Url $DownloadUrl -DestinationZip $zipPath -Sha256 $ExpectedSha256
-        return @{ Path = $zipPath; Downloaded = $true }
-    } elseif ($choice -eq 'B') {
+        $zipPath = Join-Path $DownloadTempDir $target.AssetName
+        Invoke-EngineDownload -Url $target.DownloadUrl -DestinationZip $zipPath -Sha256 $target.Sha256
+        return @{ Path = $zipPath; Tag = $target.Tag; BabelDoc = $target.BabelDocVersion }
+    } elseif ($choice -eq '2') {
+        $target = Get-GitHubReleaseTarget -Channel 'Latest' -Tag $null
+        if ($target.Compatibility -ne 'Compatible') {
+            Write-Warning "주의: 공식 최신 버전 $($target.Tag)은 호환성 [$($target.Compatibility)] 상태입니다."
+            $ok = Read-Host '계속 진행하시겠습니까? [Y/N] (기본: N)'
+            if ($ok.Trim().ToUpperInvariant() -ne 'Y') { throw '설치를 취소했습니다.' }
+        }
+        [void][IO.Directory]::CreateDirectory($DownloadTempDir)
+        $zipPath = Join-Path $DownloadTempDir $target.AssetName
+        Invoke-EngineDownload -Url $target.DownloadUrl -DestinationZip $zipPath -Sha256 $target.Sha256
+        return @{ Path = $zipPath; Tag = $target.Tag; BabelDoc = $target.BabelDocVersion }
+    } elseif ($choice -eq '3') {
+        $verInput = Read-Host '설치할 PDFMathTranslate-next 버전 태그를 입력하세요 (예: v2.10.2)'
+        $target = Get-GitHubReleaseTarget -Channel 'Specific' -Tag $verInput
+        if ($target.Compatibility -ne 'Compatible') {
+            Write-Warning "주의: 선택한 버전 $($target.Tag)은 호환성 [$($target.Compatibility)] 상태입니다."
+            $ok = Read-Host '계속 진행하시겠습니까? [Y/N] (기본: N)'
+            if ($ok.Trim().ToUpperInvariant() -ne 'Y') { throw '설치를 취소했습니다.' }
+        }
+        [void][IO.Directory]::CreateDirectory($DownloadTempDir)
+        $zipPath = Join-Path $DownloadTempDir $target.AssetName
+        Invoke-EngineDownload -Url $target.DownloadUrl -DestinationZip $zipPath -Sha256 $target.Sha256
+        return @{ Path = $zipPath; Tag = $target.Tag; BabelDoc = $target.BabelDocVersion }
+    } elseif ($choice -eq '4' -and $local) {
+        return @{ Path = $local; Tag = $null; BabelDoc = $null }
+    } elseif ($choice -eq '4' -or $choice -eq '5') {
         Add-Type -AssemblyName System.Windows.Forms
         $picker = New-Object Windows.Forms.OpenFileDialog
         try {
-            $picker.Title = '기존 pdf2zh.exe 또는 v2.10.2 with-assets ZIP을 선택해 주세요'
-            $picker.Filter = 'PDFMathTranslate 배포본|pdf2zh.exe;*.zip|모든 파일|*.*'
+            $picker.Title = if ($choice -eq '5') { 'with-assets ZIP 파일을 선택해 주세요' } else { '기존 pdf2zh.exe 또는 with-assets ZIP을 선택해 주세요' }
+            $picker.Filter = if ($choice -eq '5') { 'ZIP 파일|*.zip|모든 파일|*.*' } else { 'PDFMathTranslate 배포본|pdf2zh.exe;*.zip|모든 파일|*.*' }
             if ($picker.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { throw '설치를 취소했습니다.' }
-            return @{ Path = $picker.FileName; Downloaded = $false }
-        } finally {
-            $picker.Dispose()
-        }
+            return @{ Path = $picker.FileName; Tag = $null; BabelDoc = $null }
+        } finally { $picker.Dispose() }
     } else {
         throw '설치를 취소했습니다.'
     }
@@ -222,19 +392,67 @@ function Resolve-Source([string]$Path) {
     return @{ Kind = 'folder'; Path = [IO.Path]::GetDirectoryName($exe) }
 }
 
+function Get-DetectedEngineVersions([string]$Directory) {
+    $pdfTag = $null
+    $babelVer = $null
+    $sp = Join-Path $Directory 'site-packages'
+    if ([IO.Directory]::Exists($sp)) {
+        $pdfDirs = [IO.Directory]::GetDirectories($sp, 'pdf2zh_next-*.dist-info')
+        if ($pdfDirs.Length -gt 0) {
+            $pdfDist = $pdfDirs[0]
+            $meta = Join-Path $pdfDist 'METADATA'
+            if ([IO.File]::Exists($meta)) {
+                foreach ($line in [IO.File]::ReadAllLines($meta)) {
+                    if ($line.StartsWith('Version:', [StringComparison]::OrdinalIgnoreCase)) {
+                        $v = $line.Substring(8).Trim()
+                        $pdfTag = if ($v.StartsWith('v')) { $v } else { 'v' + $v }
+                        break
+                    }
+                }
+            }
+            if (-not $pdfTag -and [IO.Path]::GetFileName($pdfDist) -match 'pdf2zh_next-([^-]+)\.dist-info') { $pdfTag = 'v' + $Matches[1] }
+        }
+        $babelDirs = [IO.Directory]::GetDirectories($sp, 'babeldoc-*.dist-info')
+        if ($babelDirs.Length -gt 0) {
+            $babelDist = $babelDirs[0]
+            $meta = Join-Path $babelDist 'METADATA'
+            if ([IO.File]::Exists($meta)) {
+                foreach ($line in [IO.File]::ReadAllLines($meta)) {
+                    if ($line.StartsWith('Version:', [StringComparison]::OrdinalIgnoreCase)) {
+                        $v = $line.Substring(8).Trim()
+                        $babelVer = if ($v.StartsWith('v')) { $v } else { 'v' + $v }
+                        break
+                    }
+                }
+            }
+            if (-not $babelVer -and [IO.Path]::GetFileName($babelDist) -match 'babeldoc-([^-]+)\.dist-info') { $babelVer = 'v' + $Matches[1] }
+        }
+    }
+    return @{ Tag = $pdfTag; BabelDoc = $babelVer }
+}
+
 function Assert-Engine([string]$Directory) {
-    foreach ($name in @('pdf2zh.exe', '_pystand_static.int', 'runtime\python313.dll',
-        'site-packages\pdf2zh_next-2.10.2.dist-info\METADATA', 'site-packages\babeldoc-0.7.1.dist-info\METADATA')) {
+    foreach ($name in @('pdf2zh.exe', '_pystand_static.int')) {
         if (-not [IO.File]::Exists((Join-Path $Directory $name))) {
             throw "배포본이 불완전합니다. 누락된 파일: $name"
         }
     }
+    $rt = Join-Path $Directory 'runtime'
+    if (-not [IO.Directory]::Exists($rt) -or [IO.Directory]::GetFiles($rt, 'python3*.dll').Count -eq 0) {
+        throw '배포본이 불완전합니다. 누락된 파일: runtime\python3*.dll'
+    }
+    $sp = Join-Path $Directory 'site-packages'
+    if (-not [IO.Directory]::Exists($sp) -or
+        [IO.Directory]::GetDirectories($sp, 'pdf2zh_next-*.dist-info').Count -eq 0 -or
+        [IO.Directory]::GetDirectories($sp, 'babeldoc-*.dist-info').Count -eq 0) {
+        throw '배포본이 불완전합니다. pdf2zh_next 또는 babeldoc 메타데이터가 없습니다.'
+    }
     if ([IO.Directory]::GetFiles($Directory, 'offline_assets_*.zip').Count -eq 0) {
-        throw 'v2.10.2 with-assets 배포본의 오프라인 에셋 ZIP이 없습니다.'
+        throw 'with-assets 배포본의 오프라인 에셋 ZIP이 없습니다.'
     }
 }
 
-function Expand-Release([string]$Archive, [string]$RuntimeDir) {
+function Expand-Release([string]$Archive, [string]$TargetParent) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
@@ -246,8 +464,7 @@ function Expand-Release([string]$Archive, [string]$RuntimeDir) {
                 throw '예상한 배포본 폴더 밖의 항목 또는 Windows에서 사용할 수 없는 파일명이 ZIP에 있습니다.'
             }
         }
-        # The framework validates destination paths and creates files without overwriting.
-        [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $RuntimeDir)
+        [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $TargetParent)
     } finally {
         $zip.Dispose()
     }
@@ -260,8 +477,33 @@ function Copy-Engine([string]$Source, [string]$Target) {
     if ($LASTEXITCODE -ge 8) { throw "배포본 복사 실패 (robocopy $LASTEXITCODE). 사용 중인 파일 및 여유 공간을 확인해 주세요." }
 }
 
-function Publish-Install([string]$Root, [string]$Source, [string]$ResolvedAppDir) {
-    $info = Resolve-Source $Source
+function Write-ActiveEngineFile([string]$RuntimeDir, [string]$Tag, [string]$BabelDoc, [string]$RelExePath, [string]$PrevTag, [string]$PrevExePath) {
+    $state = [ordered]@{
+        format = 1
+        activeTag = $Tag
+        babelDocVersion = $BabelDoc
+        activeExePath = $RelExePath
+        previousTag = if ($PrevTag) { $PrevTag } else { '' }
+        previousExePath = if ($PrevExePath) { $PrevExePath } else { '' }
+        updatedAt = [DateTime]::UtcNow.ToString('O')
+    }
+    [IO.File]::WriteAllText((Join-Path $RuntimeDir 'active-engine.json'), ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+}
+
+function Move-DirectoryWithRetry([string]$Source, [string]$Destination) {
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        try {
+            [IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            if ($attempt -eq 10) { throw }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
+
+function Publish-Install([string]$Root, $Selected, [string]$ResolvedAppDir) {
+    $info = Resolve-Source $Selected.Path
     $parent = [IO.Path]::GetDirectoryName($Root)
     if (-not $parent -or $parent -eq $Root) { throw '설치 전용 폴더를 지정해 주세요.' }
     if ($info.Kind -eq 'folder') {
@@ -272,24 +514,44 @@ function Publish-Install([string]$Root, [string]$Source, [string]$ResolvedAppDir
     }
     [void][IO.Directory]::CreateDirectory($parent)
     $scratch = Join-Path $parent ('pmt-setup-' + [Guid]::NewGuid().ToString('N'))
-    # Create a private working directory beside the final folder for an atomic same-volume rename.
     [void](New-Item -ItemType Directory -Path $scratch -ErrorAction Stop)
     try {
         $runtimeDir = Join-Path $scratch 'runtime'
-        [void][IO.Directory]::CreateDirectory($runtimeDir)
+        $tempExtract = Join-Path $runtimeDir '_staging'
+        [void][IO.Directory]::CreateDirectory($tempExtract)
         Write-Host "배포본 준비 중: $($info.Path)"
         if ($info.Kind -eq 'zip') {
-            Expand-Release $info.Path $runtimeDir
+            Expand-Release $info.Path $tempExtract
         } else {
-            Copy-Engine $info.Path (Join-Path $runtimeDir 'pdf2zh')
+            Copy-Engine $info.Path (Join-Path $tempExtract 'pdf2zh')
         }
-        Assert-Engine (Join-Path $runtimeDir 'pdf2zh')
+        $engineDir = Join-Path $tempExtract 'pdf2zh'
+        Assert-Engine $engineDir
+        $detected = Get-DetectedEngineVersions $engineDir
+        $tag = if ($Selected.Tag) { $Selected.Tag } elseif ($detected.Tag) { $detected.Tag } else { $stableTag }
+        $babel = if ($Selected.BabelDoc) { $Selected.BabelDoc } elseif ($detected.BabelDoc) { $detected.BabelDoc } else { $stableBabelDoc }
+        $safeTag = [Regex]::Replace($tag, '[^a-zA-Z0-9._-]', '_')
+
+        $versionsDir = Join-Path $runtimeDir 'versions'
+        [void][IO.Directory]::CreateDirectory($versionsDir)
+        $versionTarget = Join-Path $versionsDir $safeTag
+        Move-DirectoryWithRetry $tempExtract $versionTarget
+
+        $relExe = "runtime\versions\$safeTag\pdf2zh\pdf2zh.exe"
+        Write-ActiveEngineFile -RuntimeDir $runtimeDir -Tag $tag -BabelDoc $babel -RelExePath $relExe -PrevTag '' -PrevExePath ''
+
         foreach ($name in $appFiles) {
             [IO.File]::Copy((Join-Path $ResolvedAppDir $name), (Join-Path $scratch $name), $false)
         }
-        $receipt = [ordered]@{ product = 'PDFMathTranslate-Desktop'; format = 1; release = $releaseName }
-        [IO.File]::WriteAllText((Join-Path $scratch $marker), ($receipt | ConvertTo-Json))
-        [IO.Directory]::Move($scratch, $Root)
+        $receipt = [ordered]@{
+            product = 'PDFMathTranslate-Desktop'
+            format = 2
+            appVersion = $appVersion
+            activeTag = $tag
+            release = $stableReleaseName
+        }
+        [IO.File]::WriteAllText((Join-Path $scratch $marker), ($receipt | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+        Move-DirectoryWithRetry $scratch $Root
     } finally {
         if ([IO.Directory]::Exists($scratch)) {
             $actual = (Get-Item -LiteralPath $scratch -Force).FullName
@@ -300,23 +562,92 @@ function Publish-Install([string]$Root, [string]$Source, [string]$ResolvedAppDir
     }
 }
 
-function Confirm-Existing([string]$Root, [string]$ResolvedAppDir) {
+function Confirm-OrUpgradeExisting([string]$Root, [string]$ResolvedAppDir) {
     $receiptFile = Join-Path $Root $marker
-    if (-not [IO.File]::Exists($receiptFile)) { throw "설치 경로를 다른 파일이 사용 중입니다. -InstallRoot로 새 폴더를 지정해 주세요. $Root" }
+    if (-not [IO.File]::Exists($receiptFile)) {
+        throw "설치 경로를 다른 파일이 사용 중입니다. -InstallRoot로 새 폴더를 지정해 주세요. $Root"
+    }
     $receipt = [IO.File]::ReadAllText($receiptFile) | ConvertFrom-Json
-    if ($receipt.product -ne 'PDFMathTranslate-Desktop' -or $receipt.format -ne 1 -or $receipt.release -ne $releaseName) {
+    if ($receipt.product -ne 'PDFMathTranslate-Desktop' -or ($receipt.format -ne 1 -and $receipt.format -ne 2)) {
         throw '다른 설치 기록이 있습니다. -InstallRoot로 새 폴더를 지정해 주세요.'
     }
-    Assert-Engine ([IO.Path]::GetDirectoryName((Join-Path $Root $relativeEngine)))
-    foreach ($name in $appFiles) {
-        $existing = Join-Path $Root $name
-        if (-not [IO.File]::Exists($existing) -or
-            (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ne
-            (Get-FileHash -LiteralPath (Join-Path $ResolvedAppDir $name) -Algorithm SHA256).Hash) {
-            throw "설치 파일 $name 버전이 다르거나 누락되었습니다. -InstallRoot로 별도 폴더에 설치해 주세요."
+
+    $isLegacyV1 = ($receipt.format -eq 1)
+    $needsAppUpdate = $isLegacyV1 -or ($receipt.appVersion -ne $appVersion)
+    if (-not $needsAppUpdate) {
+        foreach ($name in $appFiles) {
+            $existing = Join-Path $Root $name
+            if (-not [IO.File]::Exists($existing) -or
+                (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ne
+                (Get-FileHash -LiteralPath (Join-Path $ResolvedAppDir $name) -Algorithm SHA256).Hash) {
+                $needsAppUpdate = $true
+                break
+            }
         }
     }
-    Write-Host "기존 설치 확인: $Root"
+
+    if (-not $needsAppUpdate) {
+        Write-Host "기존 설치 확인 (최신 상태 v$appVersion): $Root"
+        return
+    }
+
+    if (-not $Upgrade) {
+        if ($NonInteractive) {
+            throw "기존 설치(format $($receipt.format))를 v$appVersion 으로 업그레이드하려면 -Upgrade 스위치를 지정하거나 -InstallRoot로 별도 폴더를 지정해 주세요."
+        }
+        Write-Host "기존 PDFMathTranslate Desktop 설치가 감지되었습니다: $Root"
+        $ans = Read-Host "기존 번역 엔진·결과물·설정을 보존하면서 v$appVersion 으로 업그레이드하시겠습니까? [Y/N] (기본: Y)"
+        if (-not [string]::IsNullOrWhiteSpace($ans) -and $ans.Trim().ToUpperInvariant() -ne 'Y') {
+            throw '업그레이드를 취소했습니다.'
+        }
+    }
+
+    # Ensure launcher from this install root is not currently running
+    $targetExe = Join-Path $Root $launcher
+    $running = Get-Process -Name 'PDFMathTranslate-Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe }
+    if ($running) {
+        throw 'PDFMathTranslate Desktop이 실행 중입니다. 앱을 완전히 종료한 뒤 다시 업그레이드해 주세요.'
+    }
+
+    $runtimeDir = Join-Path $Root 'runtime'
+    $activeFile = Join-Path $runtimeDir 'active-engine.json'
+    $legacyEngine = Join-Path $runtimeDir 'pdf2zh'
+
+    if ($isLegacyV1 -and [IO.Directory]::Exists($legacyEngine) -and -not [IO.File]::Exists($activeFile)) {
+        Assert-Engine $legacyEngine
+        $detected = Get-DetectedEngineVersions $legacyEngine
+        $tag = if ($detected.Tag) { $detected.Tag } else { $stableTag }
+        $babel = if ($detected.BabelDoc) { $detected.BabelDoc } else { $stableBabelDoc }
+        $safeTag = [Regex]::Replace($tag, '[^a-zA-Z0-9._-]', '_')
+        $versionsDir = Join-Path $runtimeDir 'versions'
+        $versionParent = Join-Path $versionsDir $safeTag
+        [void][IO.Directory]::CreateDirectory($versionParent)
+        $migratedEngine = Join-Path $versionParent 'pdf2zh'
+        if (-not [IO.Directory]::Exists($migratedEngine)) {
+            Move-DirectoryWithRetry $legacyEngine $migratedEngine
+        }
+        Write-ActiveEngineFile -RuntimeDir $runtimeDir -Tag $tag -BabelDoc $babel -RelExePath "runtime\versions\$safeTag\pdf2zh\pdf2zh.exe" -PrevTag '' -PrevExePath ''
+        Write-Host "v1.0.0 엔진을 버전 관리 구조로 안전 마이그레이션했습니다: $tag (기존 결과물 및 설정 보존)"
+    } elseif ([IO.File]::Exists($activeFile)) {
+        $activeObj = [IO.File]::ReadAllText($activeFile) | ConvertFrom-Json
+        $tag = [string]$activeObj.activeTag
+    } else {
+        throw '기존 설치에서 유효한 번역 엔진을 찾을 수 없습니다.'
+    }
+
+    foreach ($name in $appFiles) {
+        Copy-Item -LiteralPath (Join-Path $ResolvedAppDir $name) -Destination (Join-Path $Root $name) -Force
+    }
+
+    $newReceipt = [ordered]@{
+        product = 'PDFMathTranslate-Desktop'
+        format = 2
+        appVersion = $appVersion
+        activeTag = $tag
+        release = if ($receipt.release) { [string]$receipt.release } else { $stableReleaseName }
+    }
+    [IO.File]::WriteAllText($receiptFile, ($newReceipt | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    Write-Host "v$appVersion 업그레이드 완료: $Root"
 }
 
 function New-AppShortcut($Shell, [string]$Directory, [string]$Root) {
@@ -326,7 +657,6 @@ function New-AppShortcut($Shell, [string]$Directory, [string]$Root) {
         $name = if ($i -eq 1) { 'PDFMathTranslate Desktop.lnk' } else { "PDFMathTranslate Desktop ($i).lnk" }
         $path = Join-Path $Directory $name
         if (Test-Path -LiteralPath $path) {
-            # Leave the existing shortcut, including its icon and display preferences, intact.
             try {
                 $existingLink = $Shell.CreateShortcut($path)
                 if ($existingLink.TargetPath -eq $target -and $existingLink.Arguments -eq '') { return $path }
@@ -341,7 +671,6 @@ function New-AppShortcut($Shell, [string]$Directory, [string]$Root) {
             $link.IconLocation = "$target,0"
             $link.Description = 'PDFMathTranslate 데스크톱 번역기'
             $link.Save()
-            # Move fails if another file appeared, without replacing that file.
             try { [IO.File]::Move($tempLink, $path) } catch {
                 if (Test-Path -LiteralPath $path) { continue }
                 throw
@@ -360,6 +689,7 @@ try {
     $desktopPath = Get-FullPath $DesktopDirectory
     $menuPath = Get-FullPath $StartMenuDirectory
     $resolvedAppDir = Resolve-AppDir
+    Import-Manifest $resolvedAppDir
 
     foreach ($name in $appFiles) {
         if (-not [IO.File]::Exists((Join-Path $resolvedAppDir $name))) {
@@ -378,11 +708,11 @@ try {
     }
 
     if (Test-Path -LiteralPath $rootPath) {
-        Confirm-Existing $rootPath $resolvedAppDir
+        Confirm-OrUpgradeExisting $rootPath $resolvedAppDir
     } else {
         $downloadTempDir = Join-Path ([IO.Path]::GetTempPath()) ('pmt-download-' + [Guid]::NewGuid().ToString('N'))
         $selected = Select-OrDownloadSource -DownloadTempDir $downloadTempDir
-        Publish-Install $rootPath $selected.Path $resolvedAppDir
+        Publish-Install $rootPath $selected $resolvedAppDir
     }
 
     $shell = New-Object -ComObject WScript.Shell

@@ -27,6 +27,10 @@ jobs:
         shell: pwsh
         run: .\tests\Run-BackendTests.ps1
 
+      - name: Run Engine Manager Tests
+        shell: pwsh
+        run: .\tests\Run-EngineManagerTests.ps1
+
       - name: Run Installer Tests
         shell: pwsh
         run: .\tests\Test-Installer.ps1
@@ -52,20 +56,26 @@ jobs:
           body: |
             ## PDFMathTranslate Desktop
 
-            An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) (`v2.10.2`) and [BabelDOC](https://github.com/funstory-ai/BabelDOC) (`v0.7.1`).
+            An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC).
 
-            ### Quick Install
-            1. Download `PDFMathTranslate-Desktop-v1.0.0-win64.zip` and verify its SHA-256 checksum if desired.
-            2. Extract all files to a temporary folder.
-            3. Double-click `Install.cmd` (no administrator privileges required).
-            4. If no compatible local `pdf2zh` release is found, press **Enter (`D`)** to automatically download and verify (SHA-256) the official `v2.10.2` engine from GitHub.
+            ### Highlights in v1.1.0
+            - **Translation Engine Version Management:** Independently tracks Desktop App, Installed Engine, Recommended Stable (`v2.10.2 / BabelDOC v0.7.1`), and Latest official GitHub releases.
+            - **Safe Engine Updates & Rollback:** Mandatory SHA-256 verification, ZIP path-traversal protection, isolated-port startup probe before activation, automatic rollback on activation failure, and one-click manual rollback to the previous known-good version.
+            - **Installer Version Selection & v1.0.0 Migration:** Choose Recommended Stable, Latest, Specific tag, local reuse, or local ZIP; safely upgrades existing v1.0.0 installations in place while preserving user files and settings.
+            - **Desktop App Update Check:** Check for newer desktop releases from **Help → Check Desktop App Updates**.
 
-            ### Verification & Unverified Items (v1.0.0)
-            - **Verified:** Windows x64 build in CI/local, isolated backend lifecycle & Job Object ownership tests, isolated installer tests (existing engine reuse, ZIP install, path-traversal protection, auto-download with SHA-256 verification and failure handling).
+            ### Quick Install / Upgrade
+            1. Download `PDFMathTranslate-Desktop-v1.1.0-win64.zip` and verify its `.sha256` checksum.
+            2. Extract all files to a temporary folder and double-click `Install.cmd`.
+            3. Existing `v1.0.0` users: exit the app first, then confirm the in-place upgrade prompt (or run `.\Install.ps1 -Upgrade -NonInteractive`).
+
+            ### Verification & Unverified Items (v1.1.0)
+            - **Verified:**
+              - Windows x64 build in CI/local, backend Job Object ownership & active translation queue guard tests, `EngineManager` tests (API lookup, prerelease exclusion, asset selection, rate-limit/offline handling, SHA-256, isolated probe, update & rollback, desktop app update check), and installer tests (version selection & v1.0.0 migration).
+              - Live in-place upgrade from `v1.0.0` to `v1.1.0`, Desktop shortcut launch, live GitHub API version checks, and real `SiliconFlowFree` English → Korean PDF translation & download.
             - **Not yet verified:**
               - Fresh (clean) Windows 10/11 PC/VM installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
-              - Automated re-execution of Korean-only (`*.mono.pdf`) smoke test against external free translation APIs.
-              - Automated UI restart test for `%USERPROFILE%\.config\pdf2zh\config.v3.toml` persistence (preserved by design).
+              - Live end-to-end upgrade against a future upstream `PDFMathTranslate-next` release newer than `v2.10.2` (currently `v2.10.2` is the latest official release).
 
             ### License
             Licensed under **AGPL-3.0**. See `LICENSE` and `THIRD_PARTY_NOTICES.md` inside the package.

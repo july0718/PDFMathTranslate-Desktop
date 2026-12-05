@@ -78,10 +78,17 @@ foreach ($name in $requiredWebViewFiles) {
 
 $desktopCs = Join-Path $repoRoot 'src\Desktop.cs'
 $backendCs = Join-Path $repoRoot 'src\Backend.cs'
+$engineManagerCs = Join-Path $repoRoot 'src\EngineManager.cs'
+$engineDialogCs = Join-Path $repoRoot 'src\EngineDialog.cs'
+$manifestSrc = Join-Path $repoRoot 'engine-manifest.json'
 $iconPath = Join-Path $repoRoot 'assets\desktop.ico'
 $outExe = Join-Path $OutputDir 'PDFMathTranslate-Desktop.exe'
 $coreDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.Core.dll'
 $winFormsDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.WinForms.dll'
+
+if ([IO.File]::Exists($manifestSrc)) {
+    Copy-Item -LiteralPath $manifestSrc -Destination (Join-Path $OutputDir 'engine-manifest.json') -Force
+}
 
 & $compiler `
     /nologo `
@@ -94,10 +101,14 @@ $winFormsDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.WinForms.dll'
     /r:System.Windows.Forms.dll `
     /r:System.Drawing.dll `
     /r:System.Web.Extensions.dll `
+    /r:System.IO.Compression.dll `
+    /r:System.IO.Compression.FileSystem.dll `
     "/r:$coreDll" `
     "/r:$winFormsDll" `
     $desktopCs `
-    $backendCs
+    $backendCs `
+    $engineManagerCs `
+    $engineDialogCs
 
 if ($LASTEXITCODE -ne 0) {
     throw "C# compiler failed with exit code $LASTEXITCODE"

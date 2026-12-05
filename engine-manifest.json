@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "desktopAppVersion": "1.1.0",
+  "desktopRepo": "july0718/PDFMathTranslate-Desktop",
+  "engineRepo": "PDFMathTranslate-next/PDFMathTranslate-next",
+  "stableEngine": {
+    "tag": "v2.10.2",
+    "babelDocVersion": "v0.7.1",
+    "releaseName": "pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64",
+    "assetName": "pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip",
+    "downloadUrl": "https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/download/v2.10.2/pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip",
+    "sha256": "7AC1811B0F82078A86BCCE88E185EFFF75FC55A3752C7F9C015186E5214B3C0B",
+    "sizeBytes": 607049119,
+    "publishedAt": "2026-11-07T22:30:41Z",
+    "compatibility": "Compatible"
+  },
+  "knownCompatibility": {
+    "v2.10.2": "Compatible"
+  }
+}

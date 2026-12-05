@@ -16,31 +16,66 @@ using Microsoft.Win32.SafeHandles;
 // The UI creates one Backend and calls EnsureReady on a worker thread.
 public sealed class Backend : IDisposable
 {
-    private const int Port = 7860;
+    public const int DefaultPort = 7860;
     public const string Url = "http://localhost:7860/";
     private const string ProductTitle = "PDFMathTranslate - PDF Translation with preserved formats";
+    private readonly int port;
+    private readonly string serverUrl;
     private readonly string exePath;
     private readonly string logDir;
     private readonly object gate = new object();
     private ServerJob job;
     private bool disposed;
 
-    public Backend(string exePath, string logDir)
+    public Backend(string exePath, string logDir) : this(exePath, logDir, DefaultPort) { }
+
+    public Backend(string exePath, string logDir, int port)
     {
         this.exePath = Path.GetFullPath(exePath);
         this.logDir = Path.GetFullPath(logDir);
+        this.port = port;
+        this.serverUrl = "http://localhost:" + port + "/";
     }
+
+    public int ServerPort { get { return port; } }
+    public string ServerUrl { get { return serverUrl; } }
+    public string ExecutablePath { get { return exePath; } }
 
     public bool OwnsServer
     {
         get { lock (gate) { return job != null && job.IsRunning; } }
     }
 
+    public bool IsTranslationBusy()
+    {
+        try
+        {
+            var request = (HttpWebRequest)WebRequest.Create(serverUrl + "gradio_api/queue/status");
+            request.Proxy = null;
+            request.Timeout = 1500;
+            request.ReadWriteTimeout = 1500;
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (var stream = response.GetResponseStream())
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                if (response.StatusCode != HttpStatusCode.OK) return false;
+                var dict = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                object q;
+                if (dict != null && dict.TryGetValue("queue_size", out q) && q != null)
+                {
+                    return Convert.ToInt32(q) > 0;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public string LastServerLog { get; private set; }
 
     public void EnsureReady(Action<string> status, CancellationToken cancel)
     {
-        using (var mutex = new Mutex(false, @"Local\PDFMathTranslateDesktop.ServerStart." + Port))
+        using (var mutex = new Mutex(false, @"Local\PDFMathTranslateDesktop.ServerStart." + port))
         {
             int acquired;
             try { acquired = WaitHandle.WaitAny(new WaitHandle[] { mutex, cancel.WaitHandle }); }
@@ -63,25 +98,25 @@ public sealed class Backend : IDisposable
         for (;;)
         {
             cancel.ThrowIfCancellationRequested();
-            bool listening = PortInUse();
+            bool listening = PortInUse(port);
             string message;
             if (listening)
             {
-                var identity = CheckIdentity();
+                var identity = CheckIdentity(serverUrl);
                 if (identity == Identity.Product)
                 {
                     if (status != null) status("PDFMathTranslate 서버에 연결했습니다.");
                     return;
                 }
                 if (identity == Identity.Other)
-                    throw new InvalidOperationException("7860 포트에서 다른 응답을 받았습니다. 이 포트의 프로그램을 확인해 주세요.");
+                    throw new InvalidOperationException(port + " 포트에서 다른 응답을 받았습니다. 이 포트의 프로그램을 확인해 주세요.");
                 // A server may listen before its HTTP handlers are ready. Give it
                 // time, but never start a second server on an occupied port.
                 if (!launched && elapsed.Elapsed.TotalSeconds > 12 && !PdfProcessExists())
-                    throw new InvalidOperationException("7860 포트가 사용 중이며 PDFMathTranslate 응답을 확인할 수 없습니다.");
-                message = "7860 포트의 PDFMathTranslate 응답을 기다리고 있습니다.";
+                    throw new InvalidOperationException(port + " 포트가 사용 중이며 PDFMathTranslate 응답을 확인할 수 없습니다.");
+                message = port + " 포트의 PDFMathTranslate 응답을 기다리고 있습니다.";
             }
-            else if (!launched && !PdfProcessExists())
+            else if (!launched && (port != DefaultPort || !PdfProcessExists()))
             {
                 cancel.ThrowIfCancellationRequested();
                 if (status != null) status("번역 서버를 시작하고 있습니다.");
@@ -92,12 +127,12 @@ public sealed class Backend : IDisposable
             else
             {
                 message = launched ? "번역 서버가 준비될 때까지 기다리고 있습니다." :
-                    "실행 중인 pdf2zh가 7860 포트를 열 때까지 기다리고 있습니다.";
+                    "실행 중인 pdf2zh가 " + port + " 포트를 열 때까지 기다리고 있습니다.";
             }
             if (launched && !OwnsServer)
                 throw new InvalidOperationException("번역 서버가 시작 중 종료되었습니다. 로그 파일을 확인해 주세요.\n" + LastServerLog);
             if (elapsed.Elapsed.TotalMinutes >= 5)
-                throw new TimeoutException("5분 동안 7860 포트에서 번역 화면을 확인하지 못했습니다. 서버 상태와 로그를 확인해 주세요.\n" + LastServerLog);
+                throw new TimeoutException("5분 동안 " + port + " 포트에서 번역 화면을 확인하지 못했습니다. 서버 상태와 로그를 확인해 주세요.\n" + LastServerLog);
             if (message != previous && status != null) status(message);
             previous = message;
             if (cancel.WaitHandle.WaitOne(550)) cancel.ThrowIfCancellationRequested();
@@ -121,28 +156,28 @@ public sealed class Backend : IDisposable
         return found;
     }
 
-    private static bool PortInUse()
+    private static bool PortInUse(int targetPort)
     {
         try
         {
             foreach (var endpoint in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
-                if (endpoint.Port == Port) return true;
+                if (endpoint.Port == targetPort) return true;
             return false;
         }
         catch (NetworkInformationException)
         {
             // Some restricted Windows accounts can connect locally but cannot
             // enumerate the system socket table. Distinguish refusal from timeout.
-            return CanConnect(IPAddress.Loopback) ||
-                (Socket.OSSupportsIPv6 && CanConnect(IPAddress.IPv6Loopback));
+            return CanConnect(IPAddress.Loopback, targetPort) ||
+                (Socket.OSSupportsIPv6 && CanConnect(IPAddress.IPv6Loopback, targetPort));
         }
     }
 
-    private static bool CanConnect(IPAddress address)
+    private static bool CanConnect(IPAddress address, int targetPort)
     {
         using (var socket = new TcpClient(address.AddressFamily))
         {
-            IAsyncResult pending = socket.BeginConnect(address, Port, null, null);
+            IAsyncResult pending = socket.BeginConnect(address, targetPort, null, null);
             using (pending.AsyncWaitHandle)
             {
                 if (!pending.AsyncWaitHandle.WaitOne(1500)) return true;
@@ -160,10 +195,10 @@ public sealed class Backend : IDisposable
 
     private enum Identity { Waiting, Product, Other }
 
-    private static Identity CheckIdentity()
+    private static Identity CheckIdentity(string baseUrl)
     {
         const int maxBytes = 8 * 1024 * 1024;
-        var request = (HttpWebRequest)WebRequest.Create(Url + "config");
+        var request = (HttpWebRequest)WebRequest.Create(baseUrl + "config");
         request.Proxy = null;
         request.AllowAutoRedirect = false;
         request.Timeout = 2500;
@@ -221,7 +256,7 @@ public sealed class Backend : IDisposable
             LastServerLog = Path.Combine(logDir, "server-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") +
                 "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".log");
             if (job != null) { job.Dispose(); job = null; }
-            job = ServerJob.Start(exePath, "--gui --server-port " + Port, LastServerLog);
+            job = ServerJob.Start(exePath, "--gui --server-port " + port, LastServerLog);
         }
     }
 

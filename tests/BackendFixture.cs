@@ -33,7 +33,8 @@ class Fixture
                         if (path == null) continue;
                         while (!string.IsNullOrEmpty(reader.ReadLine())) { }
                         string body = path.Contains("dual.pdf") ? "%PDF-1.7\n0123456789\n%%EOF\n" :
-                            (foreign ? "{\"title\":\"Other\"}" : "{\"title\":\"PDFMathTranslate - PDF Translation with preserved formats\",\"components\":[],\"dependencies\":[]}");
+                            (path.Contains("/gradio_api/queue/status") ? "{\"msg\":\"estimation\",\"queue_size\":1}" :
+                            (foreign ? "{\"title\":\"Other\"}" : "{\"title\":\"PDFMathTranslate - PDF Translation with preserved formats\",\"components\":[],\"dependencies\":[]}"));
                         byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: " +
                              (path.Contains("dual.pdf") ? "application/pdf" : "application/json") +
                              "\r\nContent-Length: " + body.Length + "\r\n\r\n" + body);

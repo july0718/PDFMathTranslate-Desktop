@@ -63,8 +63,9 @@ internal static class DesktopApp
 
 internal sealed class DesktopWindow : Form
 {
-    private readonly Backend backend;
-    private readonly string profile, logs, sessionLog;
+    private Backend backend;
+    private readonly EngineManager engineManager;
+    private readonly string rootDir, profile, logs, sessionLog;
     private readonly object logLock = new object();
     private readonly CancellationTokenSource cancel = new CancellationTokenSource();
     private readonly NotifyIcon tray;
@@ -72,10 +73,13 @@ internal sealed class DesktopWindow : Form
     private readonly Label message;
     private WebView2 browser;
     private Task loading = Task.FromResult(0);
+    private UpdateCheckResult lastEngineCheck;
+    private int activeDownloads;
     private bool exiting, closed, explainedHide;
 
     internal DesktopWindow(string root)
     {
+        rootDir = root;
         Text = DesktopApp.Title;
         Font = new Font("Segoe UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
@@ -87,33 +91,56 @@ internal sealed class DesktopWindow : Form
         Directory.CreateDirectory(logs);
         sessionLog = Path.Combine(logs, "desktop-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")
             + "-" + Process.GetCurrentProcess().Id + ".log");
-        backend = new Backend(Path.Combine(root, @"runtime\pdf2zh\pdf2zh.exe"), logs);
+        engineManager = new EngineManager(root);
+        backend = new Backend(engineManager.GetActiveExePath(), logs);
         message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
             Padding = new Padding(24), Text = "번역 서버를 확인하고 있습니다…" };
         var menu = new MenuStrip();
-        var app = new ToolStripMenuItem("앱(&A)");
+        var fileMenu = new ToolStripMenuItem("파일(&F)");
         retry = new ToolStripMenuItem("다시 연결", null, delegate { StartConnection(); });
         downloads = new ToolStripMenuItem("다운로드 목록", null, delegate {
             if (browser != null && browser.CoreWebView2 != null)
                 browser.CoreWebView2.OpenDefaultDownloadDialog();
         }) { Enabled = false };
-        app.DropDownItems.Add(retry);
-        app.DropDownItems.Add(downloads);
-        app.DropDownItems.Add("로그 폴더 열기", null, delegate { Process.Start("explorer.exe", "\"" + logs + "\""); });
-        app.DropDownItems.Add(new ToolStripSeparator());
-        app.DropDownItems.Add("창 숨기기", null, delegate { HideToTray(); });
-        app.DropDownItems.Add(new ToolStripMenuItem("앱 종료…", null, delegate { ConfirmExit(); },
+        fileMenu.DropDownItems.Add(retry);
+        fileMenu.DropDownItems.Add(downloads);
+        fileMenu.DropDownItems.Add("로그 폴더 열기", null, delegate { Process.Start("explorer.exe", "\"" + logs + "\""); });
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        fileMenu.DropDownItems.Add("창 숨기기", null, delegate { HideToTray(); });
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem("앱 종료…", null, delegate { ConfirmExit(); },
             Keys.Control | Keys.Shift | Keys.Q));
-        menu.Items.Add(app);
+
+        var engineMenu = new ToolStripMenuItem("번역 엔진(&E)");
+        engineMenu.DropDownItems.Add("버전 정보 및 관리…", null, delegate { OpenEngineDialog(); });
+        engineMenu.DropDownItems.Add("업데이트 확인", null, delegate { CheckUpdatesManually(); });
+        engineMenu.DropDownItems.Add(new ToolStripSeparator());
+        engineMenu.DropDownItems.Add("안정 버전 설치 / 최신 버전 관리…", null, delegate { OpenEngineDialog(); });
+        engineMenu.DropDownItems.Add("이전 버전으로 복구…", null, delegate { OpenEngineDialog(); });
+
+        var helpMenu = new ToolStripMenuItem("도움말(&H)");
+        helpMenu.DropDownItems.Add("데스크톱 앱 업데이트 확인", null, delegate { CheckDesktopAppUpdateManually(); });
+        helpMenu.DropDownItems.Add("GitHub 저장소 열기", null, delegate {
+            OpenLink(new Uri("https://github.com/" + engineManager.DesktopRepo));
+        });
+        helpMenu.DropDownItems.Add("Release Notes 열기", null, delegate {
+            OpenLink(new Uri("https://github.com/" + engineManager.DesktopRepo + "/releases"));
+        });
+        helpMenu.DropDownItems.Add(new ToolStripSeparator());
+        helpMenu.DropDownItems.Add("프로그램 정보", null, delegate { ShowAboutDialog(); });
+
+        menu.Items.Add(fileMenu);
+        menu.Items.Add(engineMenu);
+        menu.Items.Add(helpMenu);
         Controls.Add(message);
         Controls.Add(menu);
         MainMenuStrip = menu;
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("앱 열기", null, delegate { RestoreWindow(); });
+        trayMenu.Items.Add("번역 엔진 관리…", null, delegate { RestoreWindow(); OpenEngineDialog(); });
         trayMenu.Items.Add("앱 종료…", null, delegate { ConfirmExit(); });
         tray = new NotifyIcon { Icon = Icon, Text = DesktopApp.Title, ContextMenuStrip = trayMenu, Visible = true };
         tray.DoubleClick += delegate { RestoreWindow(); };
-        Shown += delegate { Log("앱 시작"); StartConnection(); };
+        Shown += delegate { Log("앱 시작 (v" + engineManager.DesktopAppVersion + ", 엔진: " + engineManager.GetInstalledEngine().Tag + ")"); StartConnection(); CheckUpdatesInBackground(); };
     }
 
     private void Log(string text)
@@ -174,10 +201,11 @@ internal sealed class DesktopWindow : Form
             };
             core.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs e) {
                 var operation = e.DownloadOperation;
+                Interlocked.Increment(ref activeDownloads);
                 Log("다운로드 시작");
                 operation.StateChanged += delegate {
-                    if (operation.State == CoreWebView2DownloadState.Completed) Log("다운로드 완료 (" + operation.BytesReceived + " bytes)");
-                    if (operation.State == CoreWebView2DownloadState.Interrupted) Log("다운로드 중단: " + operation.InterruptReason);
+                    if (operation.State == CoreWebView2DownloadState.Completed) { Interlocked.Decrement(ref activeDownloads); Log("다운로드 완료 (" + operation.BytesReceived + " bytes)"); }
+                    if (operation.State == CoreWebView2DownloadState.Interrupted) { Interlocked.Decrement(ref activeDownloads); Log("다운로드 중단: " + operation.InterruptReason); }
                 };
                 // Keep WebView2's native download UI, Downloads folder and file name collision handling.
             };
@@ -221,6 +249,123 @@ internal sealed class DesktopWindow : Form
     {
         return uri.Scheme == Uri.UriSchemeHttp && uri.Port == 7860
             && (uri.Host == "localhost" || uri.Host == "127.0.0.1" || uri.Host == "[::1]");
+    }
+
+    private async void CheckUpdatesInBackground()
+    {
+        try
+        {
+            var result = await Task.Run(() => engineManager.CheckEngineUpdates(false));
+            lastEngineCheck = result;
+            if (result != null && result.HasNewerVersion && result.Latest != null && !exiting && !closed)
+            {
+                Log("새 정식 엔진 버전 감지: " + result.Latest.Tag + " (" + result.Latest.CompatibilityLabel + ")");
+                tray.ShowBalloonTip(5000, DesktopApp.Title,
+                    "새 번역 엔진(" + result.Latest.Tag + ")이 공개되었습니다. ‘번역 엔진 → 버전 정보 및 관리’에서 확인할 수 있습니다.",
+                    ToolTipIcon.Info);
+            }
+        }
+        catch (Exception ex) { Log("백그라운드 업데이트 확인 실패: " + ex.Message); }
+    }
+
+    private async void CheckUpdatesManually()
+    {
+        try
+        {
+            lastEngineCheck = await Task.Run(() => engineManager.CheckEngineUpdates(true));
+            OpenEngineDialog();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "업데이트 확인 중 오류가 발생했습니다: " + ex.Message, DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async void CheckDesktopAppUpdateManually()
+    {
+        try
+        {
+            var info = await Task.Run(() => engineManager.CheckDesktopAppUpdate(true));
+            if (!string.IsNullOrEmpty(info.ErrorMessage))
+            {
+                MessageBox.Show(this, info.ErrorMessage, "데스크톱 앱 업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string text = info.HasUpdate
+                ? "새 데스크톱 앱 버전이 있습니다.\n\n현재 버전: " + info.CurrentVersion + "\n최신 버전: " + info.LatestVersion + "\n\nGitHub Release 페이지로 이동하시겠습니까?"
+                : "현재 최신 데스크톱 앱을 사용 중입니다.\n\n현재 버전: " + info.CurrentVersion + "\n최신 버전: " + info.LatestVersion + "\n\nRelease 페이지를 여시겠습니까?";
+            if (MessageBox.Show(this, text, "데스크톱 앱 업데이트 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                info.HasUpdate ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            {
+                if (!string.IsNullOrEmpty(info.HtmlUrl)) OpenLink(new Uri(info.HtmlUrl));
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "앱 업데이트 확인 실패: " + ex.Message, DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ShowAboutDialog()
+    {
+        var inst = engineManager.GetInstalledEngine();
+        string info = DesktopApp.Title + " v" + engineManager.DesktopAppVersion + "\n" +
+            "비공식 PDFMathTranslate-next / BabelDOC Windows 데스크톱 클라이언트\n\n" +
+            "설치된 번역 엔진: " + inst.Tag + " (BabelDOC " + inst.BabelDocVersion + ")\n" +
+            "권장 안정 버전: " + engineManager.StableEngine.Tag + " (BabelDOC " + engineManager.StableEngine.BabelDocVersion + ")\n" +
+            "라이선스: AGPL-3.0\n" +
+            "저장소: https://github.com/" + engineManager.DesktopRepo;
+        MessageBox.Show(this, info, "프로그램 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private bool CanModifyEngine()
+    {
+        if (Volatile.Read(ref activeDownloads) > 0)
+        {
+            MessageBox.Show(this, "진행 중인 PDF 다운로드가 있습니다. 완료된 뒤 엔진을 변경해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (!loading.IsCompleted)
+        {
+            MessageBox.Show(this, "번역 서버 연결이 진행 중입니다. 잠시 후 다시 시도해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (downloads.Enabled && !backend.OwnsServer)
+        {
+            MessageBox.Show(this, "별도로 실행된 외부 pdf2zh 서버에 연결되어 있습니다. 외부 서버를 먼저 종료한 뒤 엔진을 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (backend.OwnsServer && backend.IsTranslationBusy())
+        {
+            MessageBox.Show(this, "현재 PDF 번역 작업이 진행 중입니다. 번역이 끝난 뒤 엔진을 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        return true;
+    }
+
+    private void StopBackendForUpdate()
+    {
+        backend.StopOwned();
+        backend.Dispose();
+    }
+
+    private void RestartBackendAfterUpdate()
+    {
+        backend = new Backend(engineManager.GetActiveExePath(), logs);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3)))
+            backend.EnsureReady(status => Log(status), timeout.Token);
+        BeginInvoke((Action)delegate {
+            if (browser != null && browser.CoreWebView2 != null) browser.CoreWebView2.Navigate(Backend.Url);
+            else StartConnection();
+        });
+    }
+
+    private void OpenEngineDialog()
+    {
+        using (var dlg = new EngineDialog(engineManager, lastEngineCheck, CanModifyEngine, StopBackendForUpdate, RestartBackendAfterUpdate, Log))
+        {
+            dlg.ShowDialog(this);
+        }
     }
 
     private void OpenLink(Uri target)

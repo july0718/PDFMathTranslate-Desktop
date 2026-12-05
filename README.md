@@ -19,7 +19,9 @@ PDFMathTranslate Desktop turns the command-line + browser-based `pdf2zh` WebUI i
 - **Tray Protection During Translation:** Clicking the window's `X` button hides the window to the system tray so ongoing translations and downloads continue safely. Explicit exit (`App -> Exit…` or `Ctrl+Shift+Q`, or tray menu) asks for confirmation with **No** as the default.
 - **Native File Upload & Download:** Preserves WebView2's native file picker and Windows `Downloads` folder handling, plus a quick **Downloads** menu item.
 - **Automatic Logging:** Saves desktop session logs (`desktop-*.log`) and backend stdout/stderr logs (`server-*.log`) for easy troubleshooting.
-- **Streamlined Installer:** Installs per-user under `%LOCALAPPDATA%` (no administrator rights required), detects WebView2 Runtime, reuses an existing compatible `pdf2zh` package if present, or automatically downloads and verifies (SHA-256) the official GitHub release.
+- **Engine Version Management & Rollback (v1.1.0):** Independently tracks Desktop App, Installed Engine, Recommended Stable (`v2.10.2 / BabelDOC v0.7.1`), and Latest upstream versions. Checks official GitHub Releases automatically (24h cache) without auto-replacing your engine, verifies SHA-256 and probes new engines on an isolated port before activation, and supports automatic & manual rollback.
+- **Desktop App Update Check (v1.1.0):** Checks `july0718/PDFMathTranslate-Desktop` releases from **Help → Check Desktop App Updates**.
+- **Streamlined Installer:** Installs per-user under `%LOCALAPPDATA%` (no administrator rights required), supports choosing Stable / Latest / Specific engine versions or reusing local files, safely migrates existing v1.0.0 installations, and detects WebView2 Runtime.
 
 ## Supported OS & System Requirements
 
@@ -33,10 +35,10 @@ PDFMathTranslate Desktop turns the command-line + browser-based `pdf2zh` WebUI i
 
 ## Download & Installation
 
-1. Download `PDFMathTranslate-Desktop-v1.0.0-win64.zip` from the [Releases](../../releases) page.
+1. Download `PDFMathTranslate-Desktop-v1.1.0-win64.zip` from the [Releases](../../releases) page.
 2. Extract the entire ZIP archive to a temporary folder.
 3. Double-click **`Install.cmd`** (or run `installer\Install.ps1` in PowerShell).
-4. Follow the prompt. No administrator privileges are required.
+4. Choose your preferred installation mode (Recommended Stable is default; Latest, Specific tag, local reuse, and local ZIP are also supported). No administrator privileges are required.
 5. Once finished, launch **PDFMathTranslate Desktop** from your Desktop or Start Menu.
 
 ### Automatic Download Mode (Recommended for New Users)
@@ -99,13 +101,13 @@ Both outputs can be downloaded directly from the WebUI to your Windows `Download
 
 You can also open the logs folder directly from the app menu: **App -> Open Log Folder (`로그 폴더 열기`)**.
 
-## Updating
+## Updating & Engine Version Management
 
-1. Fully exit **PDFMathTranslate Desktop** (**App -> Exit…**).
-2. Download the latest release ZIP from GitHub Releases and extract it.
-3. To keep your existing user config (`%USERPROFILE%\.config\pdf2zh\config.v3.toml`) intact while upgrading the app binary:
-   - Either install into a new folder via `.\Install.ps1 -InstallRoot "%LOCALAPPDATA%\PDFMathTranslate-Desktop-vX.Y.Z"`, or
-   - Remove the old `%LOCALAPPDATA%\PDFMathTranslate-Desktop` folder (your user config in `%USERPROFILE%\.config\pdf2zh` is outside the install folder and will remain safe), then run `Install.cmd`.
+- **Updating the Translation Engine (In-App):** Open **Translation Engine → Version Info & Management** to check for updates, install Stable/Latest/Specific versions with isolated-port verification, or roll back to the previous known-good version. See [docs/ENGINE_UPDATES.md](docs/ENGINE_UPDATES.md).
+- **Upgrading Desktop App from v1.0.0 to v1.1.0:**
+  1. Fully exit **PDFMathTranslate Desktop** (**File / App → Exit…**).
+  2. Download and extract `PDFMathTranslate-Desktop-v1.1.0-win64.zip`.
+  3. Run `Install.cmd` and confirm the in-place upgrade prompt (or run `.\Install.ps1 -Upgrade -NonInteractive`). Your existing engine, translated files, logs, WebView2 profile, and `%USERPROFILE%\.config\pdf2zh\config.v3.toml` are preserved automatically.
 
 ## Uninstalling
 
@@ -127,11 +129,15 @@ You can also open the logs folder directly from the app menu: **App -> Open Log 
 
 ## Verification Status & Known Limitations
 
-- **Verified:** Windows x64 build, isolated backend process lifecycle & Job Object ownership tests, isolated installer tests (existing folder reuse, ZIP install, shortcut collision protection, path-traversal rejection, auto-download with SHA-256 verification and failure handling), and local WebView2 desktop app execution.
-- **Unverified in v1.0.0:**
+- **Verified in v1.1.0:**
+  - Windows x64 build (`scripts/Build.ps1`) and release packaging (`scripts/Package.ps1`).
+  - Real in-place upgrade from `v1.0.0` to `v1.1.0` (migrating `runtime\pdf2zh` to `runtime\versions\v2.10.2\pdf2zh` while preserving existing translated outputs, logs, WebView2 profile, and `config.v3.toml`).
+  - Live Desktop shortcut launch, WebView2 WebUI loading, live GitHub Releases API check (upstream engine & desktop app), and 24-hour release caching.
+  - Real migrated engine auto-start/auto-stop, active Gradio queue translation guard (`gradio_api/queue/status`), and live `SiliconFlowFree` English → Korean PDF translation & download with Hangul text verification.
+  - Full automated isolated test suites (`Run-BackendTests.ps1`, `Run-EngineManagerTests.ps1`, `Test-Installer.ps1`).
+- **Unverified in v1.1.0:**
   - End-to-end installation on a completely fresh (clean) Windows 10/11 PC or VM without pre-installed WebView2 Runtime or VC++ Redistributable.
-  - Automated re-verification of Korean-only (`*.mono.pdf`) output in `tests/Test-TranslationSmoke.py` (bilingual `*.dual.pdf` translation/download was previously verified; `mono.pdf` support was added to the smoke script without re-calling the external free API).
-  - Automated UI restart test confirming `%USERPROFILE%\.config\pdf2zh\config.v3.toml` persistence (preserved by design because the installer and app never modify that path).
+  - Live end-to-end download & upgrade against a future upstream `PDFMathTranslate-next` release newer than `v2.10.2` (currently `v2.10.2` is the latest official release; update & rollback flows are verified against a local mock GitHub API and fixture engine).
 
 ## Building from Source
 
