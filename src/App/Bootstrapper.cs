@@ -193,9 +193,17 @@ public sealed class Bootstrapper : IAsyncDisposable
             backend,
             sp.GetRequiredService<SettingsService>(),
             sp.GetRequiredService<ISecretStore>()));
+        builder.Services.AddSingleton<LocalizationService>();
         builder.Services.AddSingleton<DocumentTokenRegistry>();
         builder.Services.AddSingleton(_ => new SharedViewerEnvironmentProvider(userDataRoot));
         builder.Services.AddSingleton<ViewerViewModel>();
+        builder.Services.AddSingleton(sp => new SettingsViewModel(
+            sp.GetRequiredService<SettingsService>(),
+            sp.GetRequiredService<ProviderCatalogService>(),
+            backend,
+            sp.GetRequiredService<LocalizationService>(),
+            sp.GetRequiredService<TranslateViewModel>(),
+            sp.GetRequiredService<ShellContext>()));
 
         builder.Services.AddSingleton<INavigationViewPageProvider, DiNavigationViewPageProvider>();
         builder.Services.AddSingleton<TranslatePage>();
@@ -203,6 +211,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<HistoryPage>();
         builder.Services.AddSingleton<ViewerPage>();
         builder.Services.AddSingleton<GlossaryPage>();
+        builder.Services.AddSingleton<SettingsPage>();
         builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 
@@ -227,6 +236,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         await _host.StartAsync(ct);
         var settingsService = _host.Services.GetRequiredService<SettingsService>();
         await settingsService.LoadAsync(ct);
+        _host.Services.GetRequiredService<LocalizationService>().SetLanguage(settingsService.Current.Ui.Language);
 
         var jobStore = _host.Services.GetRequiredService<IJobStore>();
         await jobStore.InitializeAsync(ct);

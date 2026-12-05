@@ -30,33 +30,42 @@
                            IsPaneToggleVisible="True"
                            OpenPaneLength="220">
             <ui:NavigationView.MenuItems>
-                <ui:NavigationViewItem Content="문서 번역"
+                <ui:NavigationViewItem x:Name="NavTranslateItem"
+                                       Content="문서 번역"
                                        TargetPageType="{x:Type views:TranslatePage}"
                                        Icon="{ui:SymbolIcon Document24}" />
-                <ui:NavigationViewItem Content="작업 대기열"
+                <ui:NavigationViewItem x:Name="NavQueueItem"
+                                       Content="작업 대기열"
                                        TargetPageType="{x:Type views:QueuePage}"
                                        Icon="{ui:SymbolIcon TaskListSquareLtr24}" />
-                <ui:NavigationViewItem Content="번역 기록"
+                <ui:NavigationViewItem x:Name="NavHistoryItem"
+                                       Content="번역 기록"
                                        TargetPageType="{x:Type views:HistoryPage}"
                                        Icon="{ui:SymbolIcon History24}" />
-                <ui:NavigationViewItem Content="PDF 뷰어"
+                <ui:NavigationViewItem x:Name="NavViewerItem"
+                                       Content="PDF 뷰어"
                                        TargetPageType="{x:Type views:ViewerPage}"
                                        Icon="{ui:SymbolIcon DocumentPdf24}" />
-                <ui:NavigationViewItem Content="용어집"
+                <ui:NavigationViewItem x:Name="NavGlossaryItem"
+                                       Content="용어집"
                                        TargetPageType="{x:Type views:GlossaryPage}"
                                        Icon="{ui:SymbolIcon Book24}" />
             </ui:NavigationView.MenuItems>
             <ui:NavigationView.FooterMenuItems>
-                <ui:NavigationViewItem Content="설정"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                <ui:NavigationViewItem x:Name="NavSettingsItem"
+                                       Content="설정"
+                                       TargetPageType="{x:Type views:SettingsPage}"
                                        Icon="{ui:SymbolIcon Settings24}" />
-                <ui:NavigationViewItem Content="번역 엔진"
+                <ui:NavigationViewItem x:Name="NavEngineItem"
+                                       Content="번역 엔진"
                                        TargetPageType="{x:Type views:PlaceholderPage}"
                                        Icon="{ui:SymbolIcon Cube24}" />
-                <ui:NavigationViewItem Content="업데이트·유지보수"
+                <ui:NavigationViewItem x:Name="NavMaintenanceItem"
+                                       Content="업데이트·유지보수"
                                        TargetPageType="{x:Type views:PlaceholderPage}"
                                        Icon="{ui:SymbolIcon Wrench24}" />
-                <ui:NavigationViewItem Content="레거시 WebUI"
+                <ui:NavigationViewItem x:Name="NavLegacyWebUiItem"
+                                       Content="레거시 WebUI"
                                        TargetPageType="{x:Type views:PlaceholderPage}"
                                        Icon="{ui:SymbolIcon Globe24}" />
             </ui:NavigationView.FooterMenuItems>

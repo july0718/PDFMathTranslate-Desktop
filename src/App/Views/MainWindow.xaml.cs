@@ -1,3 +1,4 @@
+using PDFMathTranslate.App.Services;
 using PDFMathTranslate.App.ViewModels;
 using Wpf.Ui;
 using Wpf.Ui.Abstractions;
@@ -9,18 +10,36 @@ public partial class MainWindow : FluentWindow
 {
     private readonly SnackbarService _snackbarService = new();
     private readonly ViewerViewModel _viewerViewModel;
+    private readonly LocalizationService _localization;
 
     public MainWindow(
         ShellViewModel shellViewModel,
         ViewerViewModel viewerViewModel,
+        LocalizationService localization,
         INavigationViewPageProvider pageProvider)
     {
         InitializeComponent();
         _viewerViewModel = viewerViewModel;
+        _localization = localization;
         DataContext = shellViewModel;
         RootNavigation.SetPageProviderService(pageProvider);
         _snackbarService.SetSnackbarPresenter(RootSnackbarPresenter);
+        _localization.LanguageChanged += _ => Dispatcher.Invoke(ApplyLocalizedNavigationLabels);
+        ApplyLocalizedNavigationLabels();
         Loaded += (_, _) => RootNavigation.Navigate(typeof(TranslatePage));
+    }
+
+    private void ApplyLocalizedNavigationLabels()
+    {
+        NavTranslateItem.Content = _localization["NavTranslate"];
+        NavQueueItem.Content = _localization["NavQueue"];
+        NavHistoryItem.Content = _localization["NavHistory"];
+        NavViewerItem.Content = _localization["NavViewer"];
+        NavGlossaryItem.Content = _localization["NavGlossary"];
+        NavSettingsItem.Content = _localization["NavSettings"];
+        NavEngineItem.Content = _localization["NavEngine"];
+        NavMaintenanceItem.Content = _localization["NavMaintenance"];
+        NavLegacyWebUiItem.Content = _localization["NavLegacyWebUi"];
     }
 
     public void NavigateToQueue()

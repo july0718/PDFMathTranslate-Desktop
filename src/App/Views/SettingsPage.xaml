@@ -1,0 +1,249 @@
+<Page x:Class="PDFMathTranslate.App.Views.SettingsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="설정">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="설정" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+        <ui:InfoBar Grid.Row="1"
+                    Margin="0,0,0,10"
+                    Severity="Error"
+                    IsOpen="{Binding HasError}"
+                    Title="설정 오류"
+                    Message="{Binding ErrorMessage}" />
+
+        <TabControl Grid.Row="2">
+            <!-- Tab 1: General (ko/en language, output folder, concurrency) -->
+            <TabItem Header="일반">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel MaxWidth="620" HorizontalAlignment="Left">
+                        <TextBlock Text="UI 언어 (한국어 / English)" FontSize="13" Margin="0,0,0,4" />
+                        <ComboBox Width="180"
+                                  HorizontalAlignment="Left"
+                                  Margin="0,0,0,12"
+                                  ItemsSource="{Binding UiLanguages}"
+                                  SelectedItem="{Binding UiLanguage}" />
+
+                        <TextBlock Text="기본 출력 폴더" FontSize="13" Margin="0,0,0,4" />
+                        <DockPanel Margin="0,0,0,12">
+                            <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="찾아보기" Click="OnBrowseDefaultOutputClick" />
+                            <ui:TextBox Text="{Binding DefaultOutputFolder, UpdateSourceTrigger=PropertyChanged}" />
+                        </DockPanel>
+
+                        <TextBlock Text="출력 파일 이름 충돌 정책" FontSize="13" Margin="0,0,0,4" />
+                        <ComboBox Width="220"
+                                  HorizontalAlignment="Left"
+                                  Margin="0,0,0,12"
+                                  ItemsSource="{Binding ConflictPolicies}"
+                                  SelectedItem="{Binding ConflictPolicy}" />
+
+                        <TextBlock Text="최대 동시 번역 작업 수 (1~2)" FontSize="13" Margin="0,0,0,4" />
+                        <ui:TextBox Width="100" HorizontalAlignment="Left" Margin="0,0,0,12" Text="{Binding MaxConcurrentJobs}" />
+
+                        <TextBlock Text="오프라인 에셋 / Warmup 상태" FontSize="13" Margin="0,4,0,2" />
+                        <TextBlock Text="{Binding OfflineAssetsStatus}" FontSize="12" Opacity="0.8" Margin="0,0,0,16" TextWrapping="Wrap" />
+
+                        <ui:Button Content="일반 설정 저장"
+                                   Appearance="Primary"
+                                   Command="{Binding SaveGeneralSettingsCommand}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Translation Services (Dynamic Form from describe + Multi-Profile + Term Provider) -->
+            <TabItem Header="번역 서비스">
+                <Grid Margin="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="270" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Saved profiles -->
+                    <Border Grid.Column="0" Padding="10" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="저장된 프로필" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <ListView ItemsSource="{Binding SavedProfiles}" BorderThickness="0">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,4">
+                                            <ui:Button DockPanel.Dock="Right"
+                                                       Content="삭제"
+                                                       Appearance="Danger"
+                                                       Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                                       CommandParameter="{Binding}" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
+                                                <TextBlock Text="{Binding EngineType}" FontSize="11" Opacity="0.7" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Dynamic schema form -->
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,10">
+                                <TextBlock Text="새 서비스 프로필 추가 (엔진 describe 기반)" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <ui:Button DockPanel.Dock="Right" Content="서비스 목록 새로고침" Appearance="Secondary" Command="{Binding LoadProviderCatalogCommand}" />
+                            </DockPanel>
+
+                            <TextBlock Text="서비스 종류 (24종)" FontSize="13" Margin="0,0,0,4" />
+                            <ComboBox Margin="0,0,0,8"
+                                      ItemsSource="{Binding AvailableProviders}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedSchemaProvider}" />
+
+                            <ui:InfoBar Margin="0,0,0,8"
+                                        Severity="Warning"
+                                        IsOpen="{Binding ShowExternalCommandWarning}"
+                                        Title="외부 프로그램 실행 경고"
+                                        Message="CLITranslator / ClaudeCode 서비스는 로컬 외부 명령을 실행합니다. 신뢰할 수 있는 명령만 설정하세요." />
+
+                            <TextBlock Text="프로필 표시 이름" FontSize="13" Margin="0,0,0,4" />
+                            <ui:TextBox Margin="0,0,0,10" Text="{Binding ProfileDisplayName, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <ItemsControl ItemsSource="{Binding DynamicFields}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock FontSize="12" Margin="0,0,0,2">
+                                                <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" />
+                                                <Run Text=" (" /><Run Text="{Binding Type, Mode=OneWay}" /><Run Text=")" />
+                                            </TextBlock>
+                                            <ui:TextBox Visibility="{Binding IsNonSecret, Converter={StaticResource BoolToVis}}"
+                                                        Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <StackPanel Visibility="{Binding IsSecret, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{Binding MaskedSavedDisplay, StringFormat=저장된 값: {0}}"
+                                                           FontSize="11"
+                                                           Opacity="0.75"
+                                                           Visibility="{Binding HasMaskedSaved, Converter={StaticResource BoolToVis}}" />
+                                                <ui:PasswordBox Password="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                PlaceholderText="비밀값 입력 (DPAPI 암호화 저장)" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <ui:Button Content="프로필 저장 (DPAPI)"
+                                       Margin="0,4,0,16"
+                                       Appearance="Primary"
+                                       Command="{Binding SaveProviderProfileCommand}" />
+
+                            <!-- Dedicated Term Extraction Provider -->
+                            <Border Padding="12" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                                <StackPanel>
+                                    <TextBlock Text="용어 추출 전용 서비스 (선택)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <ComboBox Margin="0,0,0,8"
+                                              ItemsSource="{Binding SavedProfiles}"
+                                              DisplayMemberPath="DisplayName"
+                                              SelectedItem="{Binding SelectedTermProfile}" />
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:TextBox Grid.Column="0" PlaceholderText="term_qps" Text="{Binding TermQps, TargetNullValue=''}" />
+                                        <ui:TextBox Grid.Column="2" PlaceholderText="term_pool_max_workers" Text="{Binding TermPoolMaxWorkers, TargetNullValue=''}" />
+                                    </Grid>
+                                    <ui:Button Content="용어 추출 서비스 저장" Appearance="Secondary" Command="{Binding SaveTermProviderSettingsCommand}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Rate Limit Calculator -->
+            <TabItem Header="요청 제한">
+                <StackPanel Margin="12" MaxWidth="520" HorizontalAlignment="Left">
+                    <TextBlock Text="요청 제한 모드 (RPM / 동시 요청 / 사용자 정의)" FontSize="13" Margin="0,0,0,4" />
+                    <ComboBox Width="220" HorizontalAlignment="Left" Margin="0,0,0,10"
+                              ItemsSource="{Binding RateLimitModes}"
+                              SelectedItem="{Binding SelectedRateLimitMode}" />
+
+                    <TextBlock Text="RPM (분당 요청 수)" FontSize="12" Margin="0,0,0,2" />
+                    <ui:TextBox Width="160" HorizontalAlignment="Left" Margin="0,0,0,8" Text="{Binding RpmInput, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <TextBlock Text="동시 요청 수 (ConcurrentThreads)" FontSize="12" Margin="0,0,0,2" />
+                    <ui:TextBox Width="160" HorizontalAlignment="Left" Margin="0,0,0,8" Text="{Binding ConcurrentThreadsInput, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <TextBlock Text="사용자 정의 QPS / pool_max_workers" FontSize="12" Margin="0,0,0,2" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <ui:TextBox Width="100" Margin="0,0,8,0" Text="{Binding CustomQpsInput, UpdateSourceTrigger=PropertyChanged}" />
+                        <ui:TextBox Width="120" Text="{Binding CustomPoolMaxWorkersInput, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+
+                    <TextBlock FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12">
+                        <Run Text="계산 결과: QPS = " />
+                        <Run Text="{Binding CalculatedQps}" />
+                        <Run Text=" , pool_max_workers = " />
+                        <Run Text="{Binding CalculatedPoolMaxWorkers}" />
+                    </TextBlock>
+
+                    <ui:Button Content="요청 제한 적용" Appearance="Primary" Command="{Binding ApplyRateLimitCommand}" />
+                </StackPanel>
+            </TabItem>
+
+            <!-- Tab 4: Read-only config.v3.toml Import via bridge import-config -->
+            <TabItem Header="기존 설정 가져오기">
+                <StackPanel Margin="12" MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="config.v3.toml 읽기 전용 가져오기 (엔진 브리지 import-config 사용, 원본 파일 절대 미수정)"
+                               FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                    <DockPanel Margin="0,0,0,10">
+                        <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="파일 선택" Click="OnBrowseLegacyConfigClick" />
+                        <ui:TextBox Text="{Binding LegacyConfigPath, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="config.v3.toml 경로 선택" />
+                    </DockPanel>
+
+                    <ui:Button Content="미리보기 (비밀값 미읽기)"
+                               Margin="0,0,0,10"
+                               Appearance="Secondary"
+                               Command="{Binding PreviewLegacyConfigImportCommand}" />
+
+                    <Border Padding="12"
+                            Margin="0,0,0,10"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                            Visibility="{Binding HasImportPreview, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding ImportPreviewSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <CheckBox Content="감지된 비밀 키(API 키 등)도 함께 가져와 DPAPI에 암호화 저장 (명시적 동의)"
+                                      IsChecked="{Binding ConsentImportSecrets}"
+                                      Margin="0,0,0,10" />
+                            <ui:Button Content="가져오기 실행"
+                                       Appearance="Primary"
+                                       Command="{Binding ExecuteLegacyConfigImportCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="{Binding ImportPlaintextNotice}"
+                               Foreground="DarkOrange"
+                               FontSize="12"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <TextBlock Grid.Row="3" Margin="0,8,0,0" Text="{Binding StatusMessage}" FontSize="12" Foreground="ForestGreen" />
+    </Grid>
+</Page>
