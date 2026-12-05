@@ -50,6 +50,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     private readonly string _jobsWorkRoot;
     private readonly Action<IReadOnlyList<TranslationJobSnapshot>>? _activityCallback;
     private readonly Func<Guid, ProviderProfile?>? _providerProfileResolver;
+    private readonly Action<string>? _diagnosticLog;
 
     private readonly object _stateGate = new();
     private readonly Dictionary<string, ManagedJob> _jobs = new(StringComparer.Ordinal);
@@ -83,7 +84,8 @@ public sealed class JobCoordinator : IAsyncDisposable
         int maxConcurrentJobs = 1,
         Action<IReadOnlyList<TranslationJobSnapshot>>? activityCallback = null,
         bool startPaused = false,
-        Func<Guid, ProviderProfile?>? providerProfileResolver = null)
+        Func<Guid, ProviderProfile?>? providerProfileResolver = null,
+        Action<string>? diagnosticLog = null)
     {
         _jobStore = jobStore;
         _secretStore = secretStore;
@@ -96,6 +98,7 @@ public sealed class JobCoordinator : IAsyncDisposable
         _activityCallback = activityCallback;
         _isPaused = startPaused;
         _providerProfileResolver = providerProfileResolver;
+        _diagnosticLog = diagnosticLog;
 
         _schedulerTask = Task.Run(SchedulerLoopAsync);
     }
@@ -147,6 +150,7 @@ public sealed class JobCoordinator : IAsyncDisposable
         if (pauseQueueIfQueuedPresent && hasQueued)
         {
             _isPaused = true;
+            _diagnosticLog?.Invoke("Queue paused (reason=recovery)");
         }
     }
 
@@ -204,14 +208,16 @@ public sealed class JobCoordinator : IAsyncDisposable
         return snapshot;
     }
 
-    public void PauseQueue()
+    public void PauseQueue(string reason = "user")
     {
         _isPaused = true;
+        _diagnosticLog?.Invoke($"Queue paused (reason={reason})");
     }
 
     public void ResumeQueue()
     {
         _isPaused = false;
+        _diagnosticLog?.Invoke("Queue resumed");
         SignalScheduler();
     }
 
@@ -513,6 +519,11 @@ public sealed class JobCoordinator : IAsyncDisposable
         string jobId = job.Snapshot.Id;
         string jobRoot = Path.Combine(_jobsWorkRoot, jobId);
         string workOut = Path.Combine(jobRoot, "out");
+        if (job.Snapshot.Attempt > 1 && Directory.Exists(workOut))
+        {
+            // Clean only the out\ scratch folder on retry; preserve job.log (attempt 1 + Recovered entries) in jobRoot.
+            try { Directory.Delete(workOut, recursive: true); } catch { }
+        }
         Directory.CreateDirectory(workOut);
 
         try
@@ -680,6 +691,7 @@ public sealed class JobCoordinator : IAsyncDisposable
                 _activeCount = Math.Max(0, _activeCount - 1);
             }
             NotifyActivity();
+            SignalScheduler();
         }
     }
 

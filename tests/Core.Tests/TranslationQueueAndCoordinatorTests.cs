@@ -272,4 +272,140 @@ public sealed class TranslationQueueAndCoordinatorTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
         }
     }
+
+    [Fact]
+    public async Task UT_Q_04_ThreeJobsSequential_AutoAdvancesWithoutPause_AndLogsPauseResume()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-utq04-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var diagLogs = new List<string>();
+            var diagGate = new object();
+            var completedOrder = new List<string>();
+            var allThreeDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var backend = new GatedFakeBackend();
+            await using var coord = new JobCoordinator(
+                new InMemoryJobStore(),
+                new EmptySecretStore(),
+                backend,
+                new FixedClock(),
+                NullJobEventLog.Instance,
+                (r, _, _) => new[] { r.MonoPath! },
+                Path.Combine(tempDir, "jobs"),
+                maxConcurrentJobs: 1,
+                diagnosticLog: m => { lock (diagGate) diagLogs.Add(m); });
+
+            coord.JobChanged += s =>
+            {
+                if (s.State == JobState.Completed)
+                {
+                    lock (completedOrder)
+                    {
+                        completedOrder.Add(Path.GetFileName(s.InputPath));
+                        if (completedOrder.Count == 3) allThreeDone.TrySetResult(true);
+                    }
+                }
+            };
+
+            // Enqueue 3 jobs -> 1 completes -> 2 starts & completes -> 3 starts immediately without pause
+            await coord.EnqueueAsync(MakeCmd("doc1.pdf", 0, tempDir), CancellationToken.None);
+            await coord.EnqueueAsync(MakeCmd("doc2.pdf", 0, tempDir), CancellationToken.None);
+            await coord.EnqueueAsync(MakeCmd("doc3.pdf", 0, tempDir), CancellationToken.None);
+
+            await allThreeDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(coord.IsPaused);
+            Assert.Equal(new[] { "doc1.pdf", "doc2.pdf", "doc3.pdf" }, completedOrder);
+
+            // Verify diagnostic log messages for user pause, resume, and recovery pause
+            coord.PauseQueue();
+            coord.ResumeQueue();
+            var recoveredQueued = new TranslationJobSnapshot(
+                "rec-q1", 1, null, JobState.Queued, 0, Path.Combine(tempDir, "rec.pdf"),
+                100, null, 1, tempDir, "v2.10.2", SettingsService.DefaultSiliconFlowProfileId,
+                "SiliconFlowFree", "SiliconFlow Free", DateTimeOffset.UtcNow, null, null, 0, null, null, null);
+            coord.LoadRecoveredJobs(new[] { recoveredQueued }, pauseQueueIfQueuedPresent: true);
+
+            lock (diagGate)
+            {
+                Assert.Contains("Queue paused (reason=user)", diagLogs);
+                Assert.Contains("Queue resumed", diagLogs);
+                Assert.Contains("Queue paused (reason=recovery)", diagLogs);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    private sealed class AppendFileJobEventLog : IJobEventLog
+    {
+        public void LogJobEvent(string jobId, string jobRootDir, string level, string message)
+        {
+            Directory.CreateDirectory(jobRootDir);
+            File.AppendAllText(Path.Combine(jobRootDir, "job.log"), $"[{level}] {message}{Environment.NewLine}");
+        }
+    }
+
+    [Fact]
+    public async Task UT_Q_05_Retry_PreservesJobLogAndCleansOutDirOnly()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-utq05-{Guid.NewGuid():N}");
+        string jobsRoot = Path.Combine(tempDir, "jobs");
+        Directory.CreateDirectory(jobsRoot);
+        try
+        {
+            const string jobId = "job-retry-log-test";
+            string jobDir = Path.Combine(jobsRoot, jobId);
+            string outDir = Path.Combine(jobDir, "out");
+            Directory.CreateDirectory(outDir);
+
+            // Seed attempt 1 log + Recovered entry + stale partial output file in out\
+            string jobLogPath = Path.Combine(jobDir, "job.log");
+            await File.WriteAllTextAsync(jobLogPath,
+                "[Information] Job started (attempt=1)\n[Warning] Recovered: job-retry-log-test Running → Interrupted\n");
+            string staleFile = Path.Combine(outDir, "stale-attempt1.pdf");
+            await File.WriteAllTextAsync(staleFile, "stale partial output");
+
+            var interrupted = new TranslationJobSnapshot(
+                jobId, 1, null, JobState.Interrupted, 0, Path.Combine(tempDir, "retry.pdf"),
+                100, null, 1, tempDir, "v2.10.2", SettingsService.DefaultSiliconFlowProfileId,
+                "SiliconFlowFree", "SiliconFlow Free", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+                30.0, "Translate", new TranslationError(ErrorCode.Interrupted, "Error.Interrupted", null, "Interrupted", true), null);
+
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var coord = new JobCoordinator(
+                new InMemoryJobStore(),
+                new EmptySecretStore(),
+                new GatedFakeBackend(),
+                new FixedClock(),
+                new AppendFileJobEventLog(),
+                (r, _, _) => new[] { r.MonoPath! },
+                jobsRoot,
+                maxConcurrentJobs: 1);
+
+            coord.JobChanged += s => { if (s.Id == jobId && s.State == JobState.Completed) done.TrySetResult(true); };
+            coord.LoadRecoveredJobs(new[] { interrupted }, pauseQueueIfQueuedPresent: false);
+
+            bool retried = await coord.RetryAsync(jobId, CancellationToken.None);
+            Assert.True(retried);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Stale file in out\ was cleaned before attempt 2
+            Assert.False(File.Exists(staleFile));
+
+            // job.log preserved attempt 1 + Recovered record AND appended attempt 2
+            Assert.True(File.Exists(jobLogPath));
+            string fullLog = await File.ReadAllTextAsync(jobLogPath);
+            Assert.Contains("Job started (attempt=1)", fullLog);
+            Assert.Contains("Recovered: job-retry-log-test Running → Interrupted", fullLog);
+            Assert.Contains("Job started (attempt=2", fullLog);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
 }
