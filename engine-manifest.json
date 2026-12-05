@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "desktopAppVersion": "1.2.0",
+  "desktopAppVersion": "1.3.0",
   "desktopRepo": "july0718/PDFMathTranslate-Desktop",
   "engineRepo": "PDFMathTranslate-next/PDFMathTranslate-next",
   "stableEngine": {

@@ -289,7 +289,7 @@ class EngineManagerTests
 
             // 12. Desktop App self-update check
             var appUpdate = mgr.CheckDesktopAppUpdate(true);
-            Assert(appUpdate.HasUpdate && appUpdate.LatestVersion == "v1.9.0" && appUpdate.CurrentVersion == "v1.2.0", "desktop app self-update check");
+            Assert(appUpdate.HasUpdate && appUpdate.LatestVersion == "v1.9.0" && appUpdate.CurrentVersion == "v1.3.0", "desktop app self-update check");
 
             // 13. Offline / unreachable API check (never crashes)
             var offlineMgr = new EngineManager(Path.Combine(work, "offline-app"), "http://127.0.0.1:1");

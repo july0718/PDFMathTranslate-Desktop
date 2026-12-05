@@ -20,6 +20,7 @@ PDFMathTranslate Desktop turns the command-line + browser-based `pdf2zh` WebUI i
 - **Native File Upload & Download:** Preserves WebView2's native file picker and Windows `Downloads` folder handling, plus a quick **Downloads** menu item.
 - **Automatic Logging:** Saves desktop session logs (`desktop-*.log`) and backend stdout/stderr logs (`server-*.log`) for easy troubleshooting.
 - **Engine Version Management & Rollback (v1.1.0):** Independently tracks Desktop App, Installed Engine, Recommended Stable (`v2.10.2 / BabelDOC v0.7.1`), and Latest upstream versions. Checks official GitHub Releases automatically (24h cache) without auto-replacing your engine, verifies SHA-256 and probes new engines on an isolated port before activation, and supports automatic & manual rollback.
+- **Single-File Setup Wizard & Unified Maintenance Manager (v1.3.0):** New users can install with a single `PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe` (8-step GUI wizard, no admin rights required). After installation, manage Updates, Repair, Storage Cleanup, Environment Diagnostics, and Safe Uninstall (3 modes) from inside the app, Windows Settings → Installed Apps, or `PDFMathTranslate-Updater.exe --maintenance`.
 - **Desktop App Self-Update & Rollback (v1.2.0):** Checks `july0718/PDFMathTranslate-Desktop` releases from **Help → Check Desktop App Updates**, downloads and verifies SHA-256, backs up the existing app, safely replaces only app files via standalone `PDFMathTranslate-Updater.exe`, verifies startup via handshake, and automatically rolls back on failure—while preserving your translation engine, translated PDFs, and settings.
 - **Streamlined Installer:** Installs per-user under `%LOCALAPPDATA%` (no administrator rights required), supports choosing Stable / Latest / Specific engine versions or reusing local files, safely migrates existing v1.0.0/v1.1.0 installations, and detects WebView2 Runtime.
 
@@ -35,7 +36,13 @@ PDFMathTranslate Desktop turns the command-line + browser-based `pdf2zh` WebUI i
 
 ## Download & Installation
 
-1. Download `PDFMathTranslate-Desktop-v1.2.0-win64.zip` from the [Releases](../../releases) page.
+### Option A: Single-File Setup Wizard (Recommended for New Users)
+1. Download **`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`** from the [Releases](../../releases) page (and optionally verify its `.sha256` checksum).
+2. Double-click the Setup EXE and follow the 8-step installation wizard. No administrator privileges are required.
+   *(Note: This open-source build is not Authenticode code-signed, so Windows SmartScreen may show a warning on first run.)*
+
+### Option B: Portable ZIP / Scripted Install (Also Used by In-App Self-Update)
+1. Download `PDFMathTranslate-Desktop-v1.3.0-win64.zip` from the [Releases](../../releases) page.
 2. Extract the entire ZIP archive to a temporary folder.
 3. Double-click **`Install.cmd`** (or run `installer\Install.ps1` in PowerShell).
 4. Choose your preferred installation mode (Recommended Stable is default; Latest, Specific tag, local reuse, and local ZIP are also supported). No administrator privileges are required.
@@ -101,14 +108,11 @@ Both outputs can be downloaded directly from the WebUI to your Windows `Download
 
 You can also open the logs folder directly from the app menu: **App -> Open Log Folder (`로그 폴더 열기`)**.
 
-## Updating & Version Management
+## Updating, Maintenance & Uninstalling
 
-- **Updating the Desktop App (In-App, v1.2.0+):** Open **Help → Check Desktop App Updates** to download, verify (SHA-256), back up, replace, and relaunch automatically with rollback protection. See [docs/APP_UPDATES.md](docs/APP_UPDATES.md).
-- **Updating the Translation Engine (In-App):** Open **Translation Engine → Version Info & Management** to manage `pdf2zh-next` / `BabelDOC` independently. See [docs/ENGINE_UPDATES.md](docs/ENGINE_UPDATES.md).
-- **Upgrading from v1.0.0 or v1.1.0 to v1.2.0 (One-Time Manual Upgrade):**
-  1. Fully exit **PDFMathTranslate Desktop** (**File / App → Exit…**).
-  2. Download and extract `PDFMathTranslate-Desktop-v1.2.0-win64.zip`.
-  3. Run `Install.cmd` and confirm the in-place upgrade prompt (or run `.\Install.ps1 -Upgrade -NonInteractive`). Your existing engine, translated files, logs, WebView2 profile, and `%USERPROFILE%\.config\pdf2zh\config.v3.toml` are preserved automatically. From `v1.2.0` onward, future app updates work directly inside the app.
+- **Unified Maintenance Manager (v1.3.0+):** Open **File → Installation & Maintenance Manager** (or Windows Settings → Installed Apps → **PDFMathTranslate Desktop (Unofficial)**) to manage updates, repair damaged files, inspect diagnostics, free disk space, or uninstall safely. See [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
+- **Existing v1.2.0 Users:** Update directly inside the app via **Help → Check Desktop App Updates** (or run `Setup.exe` / `Install.ps1 -Upgrade`).
+- **Existing v1.0.0 / v1.1.0 Users:** Exit the app, then run `Setup.exe` or `Install.cmd` (`-Upgrade`) once; your engine, translated PDFs, logs, WebView2 profile, and `config.v3.toml` are preserved automatically.
 
 ## Uninstalling
 

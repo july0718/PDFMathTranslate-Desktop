@@ -132,7 +132,9 @@ try {
         (Join-Path $repoRoot 'src\EngineManager.cs') `
         (Join-Path $repoRoot 'src\EngineDialog.cs') `
         (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
-        (Join-Path $repoRoot 'src\AppUpdateDialog.cs')
+        (Join-Path $repoRoot 'src\AppUpdateDialog.cs') `
+        (Join-Path $repoRoot 'src\MaintenanceCore.cs') `
+        (Join-Path $repoRoot 'src\MaintenanceDialog.cs')
     if ($LASTEXITCODE -ne 0) { throw "Desktop C# compiler failed with exit code $LASTEXITCODE" }
 
     & $compiler `
@@ -143,10 +145,19 @@ try {
         /codepage:65001 `
         "/win32icon:$iconPath" `
         "/out:$outUpdater" `
+        /r:System.Windows.Forms.dll `
+        /r:System.Drawing.dll `
         /r:System.Web.Extensions.dll `
+        /r:System.IO.Compression.dll `
+        /r:System.IO.Compression.FileSystem.dll `
         $asmInfoPath `
         (Join-Path $repoRoot 'src\Updater.cs') `
-        (Join-Path $repoRoot 'src\UpdateCoordinator.cs')
+        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\Backend.cs') `
+        (Join-Path $repoRoot 'src\EngineManager.cs') `
+        (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
+        (Join-Path $repoRoot 'src\MaintenanceCore.cs') `
+        (Join-Path $repoRoot 'src\MaintenanceDialog.cs')
     if ($LASTEXITCODE -ne 0) { throw "Updater C# compiler failed with exit code $LASTEXITCODE" }
 
     $b1 = Get-Item -LiteralPath $outDesktop

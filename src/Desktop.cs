@@ -116,6 +116,7 @@ internal sealed class DesktopWindow : Form
         fileMenu.DropDownItems.Add(retry);
         fileMenu.DropDownItems.Add(downloads);
         fileMenu.DropDownItems.Add("로그 폴더 열기", null, delegate { Process.Start("explorer.exe", "\"" + logs + "\""); });
+        fileMenu.DropDownItems.Add("설치 및 유지보수 관리자…", null, delegate { OpenMaintenanceDialog("overview"); });
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add("창 숨기기", null, delegate { HideToTray(); });
         fileMenu.DropDownItems.Add(new ToolStripMenuItem("앱 종료…", null, delegate { ConfirmExit(); },
@@ -130,6 +131,10 @@ internal sealed class DesktopWindow : Form
 
         var helpMenu = new ToolStripMenuItem("도움말(&H)");
         helpMenu.DropDownItems.Add("데스크톱 앱 업데이트 확인", null, delegate { CheckDesktopAppUpdateManually(); });
+        helpMenu.DropDownItems.Add("프로그램 복구…", null, delegate { OpenMaintenanceDialog("repair"); });
+        helpMenu.DropDownItems.Add("설치 상태 진단…", null, delegate { OpenMaintenanceDialog("diagnostics"); });
+        helpMenu.DropDownItems.Add("저장공간 관리…", null, delegate { OpenMaintenanceDialog("storage"); });
+        helpMenu.DropDownItems.Add(new ToolStripSeparator());
         helpMenu.DropDownItems.Add("GitHub 저장소 열기", null, delegate {
             OpenLink(new Uri("https://github.com/" + engineManager.DesktopRepo));
         });
@@ -410,6 +415,14 @@ internal sealed class DesktopWindow : Form
             if (browser != null && browser.CoreWebView2 != null) browser.CoreWebView2.Navigate(Backend.Url);
             else StartConnection();
         });
+    }
+
+    private void OpenMaintenanceDialog(string tab)
+    {
+        using (var dlg = new MaintenanceDialog(rootDir, tab, null, null))
+        {
+            dlg.ShowDialog(this);
+        }
     }
 
     private void OpenEngineDialog()

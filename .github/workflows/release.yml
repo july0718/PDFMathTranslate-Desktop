@@ -28,7 +28,7 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$ver") { throw "Tag ($($env:GITHUB_REF_NAME)) != v$ver" }
           Write-Host "Version consistency verified: v$ver"
 
-      - name: Build Desktop App and Updater (x64)
+      - name: Build Desktop App and Updater/Maintenance (x64)
         shell: pwsh
         run: .\scripts\Build.ps1
 
@@ -44,19 +44,35 @@ jobs:
         shell: pwsh
         run: .\tests\Run-AppUpdateTests.ps1
 
+      - name: Run Maintenance, Repair, Storage, Diagnostics & Uninstall Tests
+        shell: pwsh
+        run: .\tests\Run-MaintenanceTests.ps1
+
       - name: Run Installer Tests
         shell: pwsh
         run: .\tests\Test-Installer.ps1
 
-      - name: Package Release ZIP and SHA-256
+      - name: Package Release ZIP, Setup.exe, and SHA-256
         shell: pwsh
         run: .\scripts\Package.ps1
 
-      - name: Audit Release ZIP Contents
+      - name: Run Setup.exe Smoke Tests (Install, Repair, Uninstall)
+        shell: pwsh
+        run: .\tests\Test-Setup.ps1
+
+      - name: Run Zero-Console-Popup Verification
+        shell: pwsh
+        run: .\tests\Test-NoConsoleWindows.ps1
+
+      - name: Audit Release Artifacts
         shell: pwsh
         run: |
           $ver = (Get-Content -LiteralPath VERSION -Raw).Trim()
           $zip = "dist\PDFMathTranslate-Desktop-v$ver-win64.zip"
+          $setup = "dist\PDFMathTranslate-Desktop-Setup-v$ver-win64.exe"
+          if (-not (Test-Path $setup)) { throw "Missing Setup EXE: $setup" }
+          $setupFvi = (Get-Item $setup).VersionInfo.FileVersion
+          if ($setupFvi -ne "$ver.0") { throw "Setup EXE FileVersion ($setupFvi) != $ver.0" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
           try {
@@ -67,14 +83,15 @@ jobs:
             foreach ($n in $names) {
               if ($n -like '*.pdf' -or $n -like '*.log' -or $n -like '*config.v3.toml*') { throw "Forbidden file in release ZIP: $n" }
             }
-            Write-Host "Release ZIP audit passed ($($names.Count) files)."
+            Write-Host "Release artifacts audit passed (ZIP: $($names.Count) files, Setup EXE: v$setupFvi)."
           } finally { $z.Dispose() }
 
-      - name: Upload Build Artifact
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: PDFMathTranslate-Desktop-win64
           path: |
+            dist/*.exe
             dist/*.zip
             dist/*.sha256
 
@@ -85,34 +102,30 @@ jobs:
           draft: false
           generate_release_notes: true
           body: |
-            ## PDFMathTranslate Desktop v1.2.0
+            ## PDFMathTranslate Desktop v1.3.0
 
             An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC).
 
-            ### Highlights in v1.2.0
-            - **Desktop App Self-Update (`AppUpdateManager` + `PDFMathTranslate-Updater.exe`):** Check for new desktop app releases in-app (**Help → Check Desktop App Updates**), review Release Notes, approve updates, verify SHA-256 integrity, back up the existing app automatically, replace files via a standalone temporary copy of `PDFMathTranslate-Updater.exe`, relaunch, and verify startup initialization via a handshake (`--verify-update`).
-            - **Automatic & Manual Rollback:** Automatically restores the previous working app version on replacement, launch, or initialization failure (and recovers interrupted transactions on next startup). Includes one-click manual rollback from the update dialog.
-            - **Data & Engine Preservation:** App updates only replace explicit app files; `runtime/versions/`, `active-engine.json`, translated PDFs, WebView2 profile, logs, shortcuts, and `%USERPROFILE%\.config\pdf2zh\config.v3.toml` remain untouched.
-            - **Concurrency Safety:** Shared cross-process `UpdateLock` mutex prevents simultaneous app updates, engine updates, and duplicate updater instances.
+            ### Highlights in v1.3.0
+            - **Single-File Setup Wizard (`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`):** 8-step Windows GUI installer (Welcome, License/Notices, Install Path validation, Environment Check, Engine Selection, Options, Progress, Completion) with automatic detection of existing installations (opening the Maintenance Manager instead of overwriting). No administrator privileges required.
+            - **Unified Maintenance Manager GUI (integrated into `PDFMathTranslate-Updater.exe`):** Manage Overview/Updates, Repair (app files, shortcuts, registry, interrupted transactions), Storage Management (accurate breakdown & safe cleanup protecting active engine, rollback backups, and user PDFs), Environment Diagnostics (with sanitized report export), and Safe Uninstall (3 modes preserving user configs and translated PDFs). Works independently even if `PDFMathTranslate-Desktop.exe` is damaged.
+            - **Windows Installed Apps Registration (HKCU):** Appears in Windows Settings → Installed Apps and Control Panel with synchronized `DisplayVersion`, Modify, and Uninstall integration.
+            - **v1.2.0 Self-Update Compatible:** Existing `v1.2.0` users can update directly in-app (**Help → Check Desktop App Updates**).
 
-            ### Upgrading from v1.0.0 / v1.1.0 to v1.2.0
-            Since `v1.0.0` and `v1.1.0` do not yet include `PDFMathTranslate-Updater.exe`, upgrading to `v1.2.0` uses the installer once:
-            1. Fully exit PDFMathTranslate Desktop (**File → Exit…**).
-            2. Download and extract `PDFMathTranslate-Desktop-v1.2.0-win64.zip`.
-            3. Double-click `Install.cmd` and confirm the upgrade (or run `.\Install.ps1 -Upgrade -NonInteractive`).
-            4. From `v1.2.0` onward, future desktop app updates can be installed directly from inside the app.
+            ### Which File Should I Download?
+            - **New users (Recommended):** Download **`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`** and double-click to install.
+            - **Existing v1.2.0 users:** Update directly inside the app (**Help → Check Desktop App Updates**).
+            - **Manual / Scripted install:** Download **`PDFMathTranslate-Desktop-v1.3.0-win64.zip`**.
 
-            ### Verification & Unverified Items (v1.2.0)
-            - **Verified (Live & Automated):**
-              - Windows x64 build (`PDFMathTranslate-Desktop.exe` + `PDFMathTranslate-Updater.exe`), version consistency check, backend Job Object & active translation guard tests, `EngineManager` tests (19/19), `AppUpdateManager` & `Updater.exe` tests (mock `v1.2.0 → v1.2.1` self-update, handshake, automatic & manual rollback, crash recovery, independent `--recover` when `Desktop.exe` is deleted, concurrency lock), and installer `v1.0.0 → v1.2.0` & `v1.1.0 → v1.2.0` migration tests.
-              - Live `v1.1.0 → v1.2.0` upgrade on personal PC, Desktop shortcut launch, live `WebView2 NavigationCompleted` handshake (`OK|1.2.0`), live GitHub Releases API check, and live `SiliconFlowFree` English → Korean PDF translation & download.
+            ### Verification & Unverified Items (v1.3.0)
+            - **Verified:** Windows x64 build (`Desktop.exe`, `Updater.exe`, `Setup.exe`), version consistency check, backend Job Object & active translation guard tests, `EngineManager` tests (19/19), `AppUpdateManager` & `Updater.exe` tests (33/33), `MaintenanceCore` tests (HKCU registry, diagnostics, storage, repair, 3 uninstall modes with PDF preservation), `Setup.exe --silent` install/repair/uninstall smoke tests, and isolated **published `v1.2.0` → `v1.3.0` self-update compatibility test**.
             - **Not yet verified:**
-              - Fresh (clean) Windows 10/11 PC/VM installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
-              - Live end-to-end self-update against a future public GitHub Release newer than `v1.2.0` (verified against a local mock GitHub Release API and mock `v1.2.1` package).
-              - Interactive mouse click-through of `AppUpdateDialog` / `EngineDialog` buttons (recommended manual UI check after upgrading).
+              - Fresh (clean) Windows 10/11 VM/Sandbox installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
+              - Interactive mouse click-through of Setup Wizard & Maintenance GUI buttons (recommended manual UI check).
 
-            ### License
-            Licensed under **AGPL-3.0**. Note: SHA-256 verifies download integrity and does not replace Authenticode code signing.
+            ### Security & License Notice
+            Licensed under **AGPL-3.0**. This open-source release is not Authenticode code-signed; Windows SmartScreen may display a warning on first run. Verify file integrity using the official `.sha256` checksum files.
           files: |
+            dist/*.exe
             dist/*.zip
             dist/*.sha256

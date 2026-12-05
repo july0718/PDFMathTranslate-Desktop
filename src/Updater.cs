@@ -7,12 +7,70 @@ using System.Threading;
 
 internal static class UpdaterProgram
 {
+    [STAThread]
     internal static int Main(string[] args)
     {
         var opts = ParseArgs(args);
         string installRoot = GetOpt(opts, "--install-root");
+        if (string.IsNullOrWhiteSpace(installRoot))
+            installRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         bool isRollback = opts.ContainsKey("--rollback");
         bool isRecover = opts.ContainsKey("--recover");
+        bool isMaintenance = opts.ContainsKey("--maintenance") || opts.ContainsKey("--repair") || opts.ContainsKey("--diagnostics") || opts.ContainsKey("--storage");
+        bool isUninstall = opts.ContainsKey("--uninstall");
+        bool isUninstallExec = opts.ContainsKey("--uninstall-exec");
+        bool silent = opts.ContainsKey("--silent");
+        string regSubKey = opts.ContainsKey("--skip-registry") ? "SKIP" : GetOpt(opts, "--reg-subkey");
+
+        if (isUninstall && !isUninstallExec)
+        {
+            // If running from inside installRoot, copy self to TEMP so installRoot\PDFMathTranslate-Updater.exe can be deleted cleanly
+            string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+            string normRoot = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
+            if (selfExe.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                string tempCopy = Path.Combine(Path.GetTempPath(), "pmt-uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
+                File.Copy(selfExe, tempCopy, true);
+                var forward = new List<string>(args);
+                forward.Add("--uninstall-exec");
+                var p = Process.Start(new ProcessStartInfo(tempCopy, string.Join(" ", forward.ConvertAll(a => a.Contains(" ") ? "\"" + a + "\"" : a).ToArray()))
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = Path.GetTempPath()
+                });
+                if (silent && p != null) { p.WaitForExit(); return p.ExitCode; }
+                return 0;
+            }
+            isUninstallExec = true;
+        }
+
+        if (isUninstallExec && silent)
+        {
+            var uopts = new UninstallOptions
+            {
+                Mode = opts.ContainsKey("--remove-engine") ? UninstallMode.AppAndEngine : UninstallMode.AppOnly,
+                RegistrySubKey = regSubKey == "SKIP" ? null : regSubKey,
+                SkipRegistry = regSubKey == "SKIP"
+            };
+            var ures = UninstallManager.Execute(installRoot, uopts);
+            Console.WriteLine(ures.Message);
+            return ures.Success ? 0 : 1;
+        }
+
+        if (isMaintenance || isUninstallExec)
+        {
+            System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+            string tab = isUninstallExec ? "uninstall" : (opts.ContainsKey("--repair") ? "repair" : (opts.ContainsKey("--diagnostics") ? "diagnostics" : (opts.ContainsKey("--storage") ? "storage" : "overview")));
+            using (var dlg = new MaintenanceDialog(installRoot, tab, null, regSubKey))
+            {
+                System.Windows.Forms.Application.Run(dlg);
+            }
+            return 0;
+        }
+
         string stagingDir = GetOpt(opts, "--staging-dir");
         string backupDirArg = GetOpt(opts, "--backup-dir");
         string targetVersion = UpdateCoordinator.NormalizeVersion(GetOpt(opts, "--target-version"));
@@ -58,12 +116,12 @@ internal static class UpdaterProgram
             {
                 return RunManualRollback(installRoot, backupDirArg, targetVersion, fromVersion, parentPid, handshakeTimeoutSec);
             }
-            return RunUpdate(installRoot, stagingDir, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, noRelaunchOnRollback);
+            return RunUpdate(installRoot, stagingDir, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, noRelaunchOnRollback, opts);
         }
     }
 
     private static int RunUpdate(string installRoot, string stagingDir, string targetVersion, string fromVersion,
-        int parentPid, int handshakeTimeoutSec, bool noRelaunchOnRollback)
+        int parentPid, int handshakeTimeoutSec, bool noRelaunchOnRollback, Dictionary<string, string> opts)
     {
         if (string.IsNullOrWhiteSpace(stagingDir) || !Directory.Exists(stagingDir))
         {
@@ -138,7 +196,11 @@ internal static class UpdaterProgram
             if (!verified)
                 throw new InvalidOperationException("신규 앱(v" + targetVersion + ")이 제한 시간 내에 정상 초기화 핸드셰이크를 완료하지 못했습니다.");
 
-            // 8. Commit transaction and clean up staging & old backups
+            // 8. Commit transaction, update Windows Installed Apps registration, and clean up staging & old backups
+            if (!opts.ContainsKey("--skip-registry"))
+            {
+                try { InstallRegistry.Register(installRoot, targetVersion, GetOpt(opts, "--reg-subkey")); } catch { }
+            }
             UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
             {
                 State = "Committed",

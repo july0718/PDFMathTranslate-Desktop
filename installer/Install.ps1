@@ -13,6 +13,8 @@ param(
     [switch]$AutoDownload,
     [switch]$Upgrade,
     [switch]$SkipWebView2Check,
+    [switch]$SkipRegistry,
+    [string]$RegistrySubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop',
     [switch]$NonInteractive
 )
 
@@ -25,7 +27,7 @@ $appFiles = @($launcher, $updater, $manifestName, 'Microsoft.Web.WebView2.Core.d
 $marker = 'desktop-install.json'
 
 # Built-in fallback defaults (overridden by engine-manifest.json when present)
-$appVersion = '1.2.0'
+$appVersion = '1.3.0'
 $engineRepo = 'PDFMathTranslate-next/PDFMathTranslate-next'
 $stableTag = 'v2.10.2'
 $stableBabelDoc = 'v0.7.1'
@@ -720,6 +722,26 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $desktopShortcut = New-AppShortcut $shell $desktopPath $rootPath
     $menuShortcut = New-AppShortcut $shell $menuPath $rootPath
+    if (-not $SkipRegistry) {
+        try {
+            $regFull = "HKCU:\$RegistrySubKey"
+            [void](New-Item -Path $regFull -Force)
+            $exePath = Join-Path $rootPath $launcher
+            $updPath = Join-Path $rootPath $updater
+            Set-ItemProperty -Path $regFull -Name 'DisplayName' -Value 'PDFMathTranslate Desktop (Unofficial)'
+            Set-ItemProperty -Path $regFull -Name 'DisplayVersion' -Value $appVersion
+            Set-ItemProperty -Path $regFull -Name 'Publisher' -Value 'PDFMathTranslate Desktop Contributors (Unofficial)'
+            Set-ItemProperty -Path $regFull -Name 'InstallLocation' -Value $rootPath
+            Set-ItemProperty -Path $regFull -Name 'DisplayIcon' -Value "$exePath,0"
+            Set-ItemProperty -Path $regFull -Name 'InstallDate' -Value (Get-Date -Format 'yyyyMMdd')
+            Set-ItemProperty -Path $regFull -Name 'UninstallString' -Value "`"$updPath`" --uninstall --install-root `"$rootPath`""
+            Set-ItemProperty -Path $regFull -Name 'QuietUninstallString' -Value "`"$updPath`" --uninstall --silent --install-root `"$rootPath`""
+            Set-ItemProperty -Path $regFull -Name 'ModifyPath' -Value "`"$updPath`" --maintenance --install-root `"$rootPath`""
+            Set-ItemProperty -Path $regFull -Name 'URLInfoAbout' -Value 'https://github.com/july0718/PDFMathTranslate-Desktop'
+        } catch {
+            Write-Warning "Windows 설치된 앱 등록 중 경고: $($_.Exception.Message)"
+        }
+    }
     Write-Host "설치 완료: $rootPath"
     Write-Host "바탕화면: $desktopShortcut"
     Write-Host "시작 메뉴: $menuShortcut"
