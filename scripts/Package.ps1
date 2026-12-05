@@ -53,8 +53,30 @@ try {
         }
     }
 
+    $pdfViewerVendor = Join-Path $repoRoot 'vendor\pdfviewer'
+    if (Test-Path -LiteralPath $pdfViewerVendor) {
+        $pdfViewerDest = Join-Path $stageDir 'web\pdfviewer'
+        [void][IO.Directory]::CreateDirectory($pdfViewerDest)
+        Copy-Item -Path (Join-Path $pdfViewerVendor '*') -Destination $pdfViewerDest -Recurse -Force
+        $stampInStage = Join-Path $pdfViewerDest '.pmt-pdfjs-stamp.json'
+        if ([IO.File]::Exists($stampInStage)) { Remove-Item -LiteralPath $stampInStage -Force }
+    }
+
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false)
+
+    # Validate every packaged ZIP entry against v1.3.0 UnsafeZipRegex
+    $unsafeZipRegex = '^([A-Za-z]:|[\\/])|(^|[\\/])\.\.([\\/]|$)'
+    $verifyArchive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        foreach ($entry in $verifyArchive.Entries) {
+            if ($entry.FullName -match $unsafeZipRegex) {
+                throw "Packaged ZIP contains unsafe entry matching UnsafeZipRegex: $($entry.FullName)"
+            }
+        }
+    } finally {
+        $verifyArchive.Dispose()
+    }
 
     $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText($shaPath, "$hash  $($packageBase).zip`n", (New-Object System.Text.UTF8Encoding($false)))

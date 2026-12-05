@@ -113,6 +113,12 @@ if ([IO.File]::Exists($manifestSrc)) {
     Copy-Item -LiteralPath $manifestSrc -Destination (Join-Path $OutputDir 'engine-manifest.json') -Force
 }
 
+# Restore and SHA-256 verify PDF.js viewer assets into vendor\pdfviewer
+$restorePdfJs = Join-Path $PSScriptRoot 'Restore-PdfJs.ps1'
+if ([IO.File]::Exists($restorePdfJs)) {
+    & $restorePdfJs -DevRoot $DevRoot
+}
+
 $slnPath = Join-Path $repoRoot 'PDFMathTranslate-Desktop.sln'
 & $dotnet build $slnPath -c $Configuration "-p:WebView2Dir=$resolvedWebView2" "-p:WebView2Version=$WebView2Version"
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }

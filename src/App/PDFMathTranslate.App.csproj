@@ -33,5 +33,9 @@
              Exclude="..\..\backend\pmt_bridge\**\__pycache__\**;..\..\backend\pmt_bridge\**\*.pyc"
              Link="backend\pmt_bridge\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\pdfviewer\**\*.*"
+             Exclude="..\..\vendor\pdfviewer\.pmt-pdfjs-stamp.json"
+             Link="web\pdfviewer\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
