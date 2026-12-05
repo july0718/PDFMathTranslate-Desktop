@@ -61,7 +61,7 @@ public sealed record ExitedEvent(int ExitCode, bool KilledByHost) : BackendEvent
 | `outputDual` | bool | true | | `pdf.no_dual = !` |
 | `dualTranslateFirst` | bool | false | | `pdf.dual_translate_first` |
 | `useAlternatingPagesDual` | bool | false | | `pdf.use_alternating_pages_dual` |
-| `watermarkMode` | enum `Watermarked/NoWatermark/Both` | Watermarked | | `pdf.watermark_output_mode` |
+| `watermarkMode` | enum `Watermarked/NoWatermark/Both` | Watermarked | 내부 호환 필드(F-03: BabelDOC 0.7.1에서 워터마크 미적용, UI 비노출) | `pdf.watermark_output_mode` |
 | `qps` | int | 4 | 1~100 | `translation.qps` |
 | `poolMaxWorkers` | int? | null | 1~1000 | `translation.pool_max_workers` |
 | `ignoreCache` | bool | false | | `translation.ignore_cache` |
@@ -73,7 +73,7 @@ public sealed record ExitedEvent(int ExitCode, bool KilledByHost) : BackendEvent
 | `primaryFontFamily` | string? | null | 엔진 허용값(`serif/sans-serif/script` 등, describe로 수신) | `translation.primary_font_family` |
 | `onlyIncludeTranslatedPage` | bool | false | | `pdf.only_include_translated_page` |
 | `maxPagesPerPart` | int? | null(자동 권장: 300p 초과 문서에 100 제안) | 1~10,000 | `pdf.max_pages_per_part` |
-| `translateTableText` | bool | false | | `pdf.translate_table_text` |
+| `translateTableText` | bool | false | (F-04: `table_model`은 BabelDOC 0.7.1에서 deprecated/무시되므로 UI 비노출) | `pdf.translate_table_text` |
 | `skipScannedDetection` / `ocrWorkaround` / `autoEnableOcrWorkaround` | bool | 엔진 기본 | | `pdf.*` |
 | `enhanceCompatibility` / `skipClean` / `disableRichTextTranslate` | bool | false | | `pdf.*` |
 | `splitShortLines` + `shortLineSplitFactor` | bool / double | false / 엔진 기본 | 0.1~1.0 | `pdf.*` |
@@ -108,7 +108,7 @@ public sealed record ExitedEvent(int ExitCode, bool KilledByHost) : BackendEvent
 #### `TranslationResult`
 | 필드 | 형식 | 설명 |
 |---|---|---|
-| `monoPath` / `dualPath` | string? | 엔진 결과(작업 폴더 내). 워터마크 모드 `Both`면 `noWatermarkMonoPath/noWatermarkDualPath` 추가 |
+| `monoPath` / `dualPath` | string? | 엔진 결과(작업 폴더 내). F-03: BabelDOC 0.7.1에서 `no_watermark_*` 경로가 일반 경로와 동일할 수 있으므로 결과 매핑 시 중복 경로를 제거 |
 | `autoGlossaryPath` | string? | 자동 추출 용어집 |
 | `totalSeconds` | double | |
 | `peakMemoryBytes` | long? | |
@@ -152,7 +152,9 @@ public sealed record ExitedEvent(int ExitCode, bool KilledByHost) : BackendEvent
 ```
 - 작업 디렉터리: 작업 폴더(`userdata\jobs\<id>`). 엔진 폴더를 cwd로 쓰지 않는다(원본 `pdf2zh_files` 오염 방지).
 - 환경: `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONNOUSERSITE=1`, `BROWSER`(기존 값과 동일 무력화). `PDF2ZH_*` 환경변수는 **상속에서 제거**(사용자 환경 오염 방지).
-- 브리지 시작 순서: (1) 프로토콜 fd 확보(`os.dup(1)`), fd1→stderr 재지정 (2) `sys.path.insert(0, site-packages)` (3) `multiprocessing.set_executable(<engine>\runtime\pythonw.exe)` (4) `freeze_support` 가드 (5) 오프라인 에셋 복원 확인(엔진 폴더에 `offline_assets_*.zip`가 있고 미복원 시 `babeldoc.assets.assets.restore_offline_assets_package` 호출 — PyStand와 동일 동작) (6) import `pdf2zh_next` (7) 어댑터 선택 (8) `hello` 송신.
+- 프로세스 생성·Job 할당(F-07): 호스트는 `CREATE_NO_WINDOW | CREATE_SUSPENDED`로 브리지를 생성한 뒤 `AssignProcessToJobObject`(KILL_ON_JOB_CLOSE) → `ResumeThread` 순서로 경합 없이 Job에 배정한다.
+- stdin/stdout 인코딩(F-01, F-08): 호스트는 stdin을 **BOM 없는 UTF-8**(`new StreamWriter(stdin.BaseStream, new UTF8Encoding(false))`)로 작성한다. 브리지는 방어적으로 선행 `U+FEFF`를 무시한다. stdout fd 분리(`os.dup(1)` → fd1=stderr)는 Phase 0에서 검증 완료.
+- 브리지 시작 순서: (1) 프로토콜 fd 확보(`os.dup(1)`), fd1→stderr 재지정 (2) `sys.path.insert(0, site-packages)` (3) `multiprocessing.set_executable(<engine>\runtime\pythonw.exe)` (4) `freeze_support` 가드 (5) 오프라인 에셋 복원 확인(엔진 폴더에 `offline_assets_*.zip`가 있고 미복원 시 `babeldoc.assets.assets.restore_offline_assets_package` 호출 — PyStand와 동일 동작) (6) import `pdf2zh_next` (7) 어댑터 선택 (8) `hello` 송신. (실측: 기동→`hello` 약 8s, `start`→`stages` 12~15s.)
 
 ### B.2 메시지 (공통: `{"v":1,"type":…,"seq":n}` — seq는 송신 측 단조 증가)
 
@@ -187,7 +189,7 @@ class EngineAdapter(Protocol):
     def build_settings(start_msg) -> object  # SettingsModel 생성 + validate_settings()
     async def run(settings, input_path, emit) -> None   # do_translate_async_stream 소비, 이벤트 정규화
 ```
-- `pdf2zh_next_2_10` 어댑터의 `build_settings`: 플랫 CLI 키 dict 구성(`{engineType.lower(): True, "<field>": value, "lang_in": …}`) → `ConfigManager.parse_dict_vars(dict_vars=…)` → `ConfigManager._build_model_from_args(CLIEnvSettingsModel, nested)` → `.to_settings_model()` → `translation.output = outputDir` → `validate_settings()`. **`config.v3.toml`을 읽지 않는다**.
+- `pdf2zh_next_2_10` 어댑터의 `build_settings` (Phase 0 검증 경로): `build_args_parser()` → 플랫 CLI 키 dict 구성(`{engineType.lower(): True, "<field>": value, "lang_in": …}`) → `ConfigManager.parse_dict_vars(dict_vars=…)` → `CLIEnvSettingsModel.to_settings_model()` → `translation.output = outputDir` → `validate_settings()`. **`config.v3.toml`을 읽지 않고 쓰지도 않는다**.
 - 버전 선택: 정확 일치 → 같은 minor 허용(경고 `warnings`에 "검증되지 않은 패치 버전") → 그 외 `Incompatible`.
 - 엔진 import 실패/어댑터 없음 → `hello` 대신 `error{code:"ENGINE_INCOMPATIBLE"}` 후 종료 코드 3.
 
@@ -205,7 +207,7 @@ class EngineAdapter(Protocol):
 | 구간 | 값 | 처리 |
 |---|---|---|
 | 기동 → `hello` | 60s(첫 실행 오프라인 에셋 복원 시 600s) | BRIDGE_START_TIMEOUT (retryable) |
-| `start` → `accepted` | 30s | BRIDGE_PROTOCOL_ERROR |
+| `start` → `accepted` | 30s | BRIDGE_PROTOCOL_ERROR (F-02: 시작 전 프로토콜 오류 수신 시 호스트는 즉시 Job 종료) |
 | 이벤트 무수신 | 35분(엔진 내부 30분 + 여유) | ENGINE_STALLED |
 | 취소 유예 | 10s | 강제 종료 |
 

@@ -6,13 +6,13 @@
 |---|---|
 | 메인 앱 언어/UI | C# 14 / **WPF + XAML**, **MVVM** |
 | 메인 앱 플랫폼 | **.NET 10 LTS** (`net10.0-windows`, x64), **framework-dependent** |
-| .NET 런타임 배포 | **앱 전용(private) .NET Desktop Runtime 10.0.x**를 `<installRoot>\dotnet\` 에 관리 컴포넌트로 설치(관리자 권한 불필요, SHA-512 검증). 시스템 전역 런타임이 있으면 그것도 허용 |
+| .NET 런타임 배포 | **앱 전용(private) .NET 10.0.15 런타임**(`windowsdesktop-runtime` + `dotnet-runtime` 두 zip 모두 필요, 합계 76.2MB 다운로드 / 해제 171.4MB)을 `<installRoot>\dotnet\`에 관리 컴포넌트로 설치(관리자 권한 불필요, SHA-512 검증). `AppHostDotNetSearch=AppRelative`, `AppHostRelativeDotNet=..\..\dotnet` 확정(Phase 0 RT-01 PASS) |
 | 수명주기 도구 | 루트 런처 스텁, `Updater.exe`, `Setup.exe` = **.NET Framework 4.8 유지**(WinForms, 단일 파일, 외부 DLL 없음) |
 | MVVM 라이브러리 | CommunityToolkit.Mvvm (MIT) |
 | UI 디자인 라이브러리 | **WPF UI (lepoco/wpfui, MIT)** — Fluent/Mica, NavigationView, ContentDialog, Snackbar |
 | DI/호스팅/로깅 | Microsoft.Extensions.Hosting / DependencyInjection / Logging (MIT) + 자체 파일 로거(롤링, 마스킹) |
 | 데이터 저장 | JSON(설정) + **SQLite**(작업·기록, Microsoft.Data.Sqlite, MIT) + DPAPI(비밀) |
-| PDF 미리보기 | **PDF.js(Apache-2.0) + WebView2**(Microsoft.Web.WebView2 NuGet) |
+| PDF 미리보기 | **PDF.js 6.5.438(Apache-2.0) + WebView2**(Microsoft.Web.WebView2 NuGet) |
 | 백엔드 연동 | 임베디드 Python **브리지 스크립트(stdio JSON Lines)** — 03 문서 |
 | 레거시 | 원본 Gradio WebUI를 WebView2 창으로 표시(기존 Backend 재사용) |
 | 테스트 | xUnit + FluentAssertions(선택) + 기존 csc/PowerShell 하네스 유지, UI는 FlaUI(MIT) |
@@ -55,18 +55,16 @@
 |---|---|---|
 | 지원 기간 | 2028-11-14 (LTS, 2026-11 기준 10.0.15) | OS 수명 동안 |
 | 최신 C#/라이브러리 | 완전 | 제한(System.Text.Json 등 별도 DLL) |
-| 런타임 필요 | 필요(약 39MB zip, `windowsdesktop-runtime-10.0.15-win-x64.zip`) | 불필요 |
+| 런타임 필요 | 필요(`windowsdesktop-runtime-10.0.15-win-x64.zip` 39.2MB + `dotnet-runtime-10.0.15-win-x64.zip` 37.0MB, 합계 76.2MB / 해제 171.4MB) | 불필요 |
 | v1.3.0 자동 업데이트 100MB 제약 | framework-dependent면 통과(앱 트리 30~45MB 예상) / self-contained는 **초과 위험** | 통과 |
 | 성능·고DPI·장기 유지 | 우수 | 정체 |
 
 결정: **.NET 10 framework-dependent + 앱 전용 런타임 관리**. 이유: 장기 유지보수성, 라이브러리 생태계, 기획 방향 준수. 런타임 문제는 기존 "엔진 컴포넌트 관리" 패턴(다운로드+해시 검증+스테이징)을 그대로 적용해 해결한다.
 
-**Phase 0 필수 검증(차단 조건)**
-1. `windowsdesktop-runtime-*-win-x64.zip`이 `Microsoft.NETCore.App`과 `Microsoft.WindowsDesktop.App`을 모두 포함하는지(미포함 시 `dotnet-runtime` zip 추가, 약 37MB).
-2. apphost의 `AppHostDotNetSearch=AppRelative` + `AppHostRelativeDotNetPath`(.NET 9+) 설정으로 `<installRoot>\dotnet\` 런타임을 찾는지. 실패 시 대안: 런처 스텁이 `DOTNET_ROOT_X64` 환경변수를 지정해 apphost 실행(대안 2: `dotnet.exe exec App.dll`).
-3. apphost(`PDFMathTranslate.App.exe`)가 콘솔 창을 띄우지 않는지(WinExe).
-
-**대안(Plan B)**: 위 검증 실패 시 WPF를 `net48`로 빌드(라이브러리 선택은 동일: CommunityToolkit.Mvvm·WPF UI·WebView2 모두 net462+ 지원). ADR-002에 기록.
+**Phase 0 검증 결과 (RT-01 PASS — ADR-002 Accepted)**
+1. `windowsdesktop-runtime-10.0.15-win-x64.zip`에는 `shared/Microsoft.WindowsDesktop.App`만 포함되며 `hostfxr`·`Microsoft.NETCore.App`이 없으므로 **`windowsdesktop-runtime` + `dotnet-runtime` 두 zip을 모두** `<installRoot>\dotnet\`에 해제한다(R-1).
+2. `AppHostDotNetSearch=AppRelative` + `AppHostRelativeDotNet=..\..\dotnet` 설정으로 레이아웃 `<root>\app\2.0.0\` + `<root>\dotnet\`에서 시스템 전역 .NET 10 없이 정상 실행 확인(cold 1.59s / warm 1.45s). `DOTNET_ROOT_X64` 대안과 net48 Plan B는 불필요(보류).
+3. apphost(`PDFMathTranslate.App.exe`)는 WinExe로 콘솔 창을 띄우지 않는다. 단 런타임 누락 시 apphost 기본 GUI 오류 대화상자가 뜨므로, net48 Launcher 스텁이 실행 전 `dotnet\host\fxr\10.*` 및 `shared\Microsoft.WindowsDesktop.App\10.*` 존재를 확인하고 누락 시 자체 복구 UI를 띄운다(R-2).
 
 ## 4. 런타임 배치 방식 비교
 

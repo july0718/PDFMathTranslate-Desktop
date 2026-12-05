@@ -16,7 +16,7 @@
 | 보안 | 로컬 가상 호스트 + 스크립트 실행은 우리가 번들한 viewer만, PDF 내 JS 미실행(PDF.js는 PDF JavaScript 미지원 기본) | Edge 정책 | 양호 | 네이티브 파서 취약점 노출 | 제품별 |
 | 개발 난이도 | 중(JS 소량) | 하 | 상 | 상 | 하 |
 
-**결정: PDF.js(정식 릴리스 `pdfjs-dist`의 `web/` 뷰어를 기반으로 한 최소 커스텀 viewer) + WebView2** (ADR-006).
+**결정: PDF.js `6.5.438`(정식 릴리스 `pdfjs-6.5.438-dist.zip`의 `web/` 뷰어를 기반으로 한 최소 커스텀 viewer) + WebView2** (ADR-006 Accepted 예비).
 보조: 사용자가 "외부 프로그램으로 열기" 시 OS 기본 연결 프로그램(`ShellExecute`).
 
 ## 2. 구조
@@ -40,7 +40,9 @@ ViewerPage (WPF)
   - `maxCanvasPixels` 제한(예: 16,777,216) → 고배율 메모리 폭증 방지.
   - 썸네일 사이드바 비활성(초기 렌더 비용 제거).
   - 비교 모드 시 두 인스턴스 → 메모리 2배를 고려해 `maxCanvasPixels`를 절반으로.
-- **예상치(미측정)**: 1,000p 텍스트 위주 PDF에서 초기 표시 수 초 이내, 뷰어당 메모리 수백 MB 이하로 예상. → Phase 5 성능 측정 항목 PT-01~04로 검증(14 문서). 기준 미달 시 대안: 단일 뷰 모드 권장, `maxCanvasPixels` 하향.
+- **Phase 0 실측치(PT-01 예비, R-5)**: `pdfjs-6.5.438-dist.zip`, 1,000p 텍스트 PDF(924 KB) 기준 첫 페이지 렌더 **118~163 ms**(5회 측정, 목표 ≤ 3 s 충족), 1→500p 이동 40~256 ms, 한글 내장 폰트 dual PDF 첫 페이지 116 ms, 메인 스레드 JS 힙 7~9 MB.
+  - **숨겨진 탭 스로틀링 주의**: 창/탭이 가려진 상태에서는 백그라운드 스로틀링으로 렌더가 크게 지연되므로, 숨겨진 뷰어 탭이 활성화될 때 재렌더를 트리거한다.
+  - **잔여 측정(Phase 5)**: 이미지·수식이 많은 실제 1,000p 논문 표본 및 WebView2 프로세스 총 메모리(PT-02/03). 기준 미달 시 대안: 단일 뷰 모드 권장, `maxCanvasPixels` 하향.
 
 ## 4. 보안 정책
 - WebView2 설정: `AreDevToolsEnabled=false`(릴리스), `AreDefaultContextMenusEnabled=false`, `IsWebMessageEnabled=true`, `AreHostObjectsAllowed=false`, `IsGeneralAutofillEnabled=false`, `IsPasswordAutosaveEnabled=false`.
@@ -50,6 +52,6 @@ ViewerPage (WPF)
 - 레거시 WebUI용 WebView2 환경과 **사용자 데이터 폴더를 분리**(`root\WebView2` 기존 유지 / 뷰어는 `userdata\WebView2Viewer`).
 
 ## 5. 업데이트·라이선스
-- PDF.js 버전은 `web/pdfviewer/VERSION`에 고정, `THIRD_PARTY_NOTICES.md`에 Apache-2.0 고지 및 NOTICE 포함.
+- PDF.js 버전은 `web/pdfviewer/VERSION`에 **`6.5.438`**로 고정(`pdfjs-6.5.438-dist.zip`, 6,540,268 B, SHA-256 고정 검증), `THIRD_PARTY_NOTICES.md`에 Apache-2.0 고지 및 NOTICE 포함.
 - 빌드 시 `pdfjs-dist` 정식 릴리스 zip을 SHA-256 고정값으로 검증 후 복사(스크립트 `scripts/Restore-PdfJs.ps1`), 저장소에는 커스텀 `viewer.html/js/css`만 커밋.
 - ZIP 경로 규칙(v1.3.0 `UnsafeZipRegex`) 준수 여부를 패키징 단계에서 검사(11 문서).

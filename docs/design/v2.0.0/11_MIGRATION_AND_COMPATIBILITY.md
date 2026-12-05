@@ -1,6 +1,6 @@
 # 11. 기존 관리 기능 호환성 및 마이그레이션
 
-> 전제: **기존 v1.3.0이 v2.0.0 패키지를 그대로 자동 업데이트할 수 있다고 가정하지 않는다.** 아래는 v1.3.0 실제 코드의 제약을 분석해 도출한 경로이며, Phase 0 실증 테스트(MIG-01~06) 통과 전까지 확정이 아니다.
+> 상태(Phase 0 반영): **MIG-02(오프라인 v1.3.0 검증 규칙) PASS** — v1.3.0 검사 코드가 v2 레이아웃을 수락함을 실증했다. 단, 실제 GitHub Release 기반 **MIG-01/03은 Phase 7a 완료 게이트**로 남아 있으며(테스트 전용 저장소 생성·게시는 사용자 승인 후 진행), 완료 전까지 ADR-005는 Proposed를 유지한다.
 
 ## 1. v1.3.0 자동 업데이트 경로의 실제 제약 (소스 근거)
 
@@ -10,7 +10,7 @@
 | C2 | SHA-256: asset `digest` 또는 `<zip>.sha256` 자산 | 동일 | `.sha256` 자산 계속 게시 |
 | C3 | 다운로드 호스트 github 계열만 | `IsAllowedDownloadUrl` | GitHub Release 자산 사용 |
 | C4 | 디스크 여유 `max(50MB, 3×zip)` | `DownloadAndStageUpdate` | – |
-| C5 | **압축 해제 총량 ≤ 100MB**, 위험 경로 정규식(`\ : <>"|?* 제어문자`, `.`/`..` 세그먼트, `//`, 세그먼트 끝 공백/점, `CON/PRN/AUX/NUL/COM1-9/LPT1-9` 세그먼트) | `ExtractAppZipSafely` | **.NET 런타임 미포함**(framework-dependent), 앱 트리 목표 ≤ 60MB. 패키징 시 동일 정규식으로 사전 검사 |
+| C5 | **압축 해제 총량 ≤ 100MB**, 위험 경로 정규식(`\ : <>"|?* 제어문자`, `.`/`..` 세그먼트, `//`, 세그먼트 끝 공백/점, `CON/PRN/AUX/NUL/COM1-9/LPT1-9` 세그먼트) | `ExtractAppZipSafely` | **.NET 런타임 절대 미포함**(R-3: 포함 시 171MB로 거부 확인), 앱 트리 목표 ≤ 60MB. 빌드에 **해제 합계 90MB 경고·100MB 실패** 검사(`Test-PackageRules.ps1`) 적용(R-4) |
 | C6 | 필수 파일(루트): Desktop.exe, Updater.exe, engine-manifest.json, WebView2 Core/WinForms DLL, WebView2Loader.dll, WebView2-LICENSE.txt, LICENSE | `ValidateStagedAppDirectory` | 루트에 모두 포함(WinForms DLL은 v2에서 직접 쓰지 않아도 포함) |
 | C7 | `engine-manifest.json`의 `desktopAppVersion` == 2.0.0, `PDFMathTranslate-Desktop.exe` FileVersion == 2.0.0 | 동일 | 루트 런처 스텁 FileVersion `2.0.0.0`(SemVer 정규식이 4자리 허용) |
 | C8 | **스테이징된 신규 `PDFMathTranslate-Updater.exe`를 우선 실행**(runner 폴더로 단일 파일 복사), 인자 `--install-root --staging-dir --target-version --from-version --parent-pid` | `LaunchUpdaterForStagedUpdate` | v2 Updater는 **net48 단일 파일**이어야 하고(외부 DLL 불가) 레거시 인자를 그대로 받아 v2 마이그레이션을 수행 |
@@ -40,12 +40,18 @@ app/2.0.0/…                           # WPF 앱(framework-dependent publish), 
 `engine-manifest.json` v2 추가 섹션:
 ```json
 "dotnetRuntime": { "channel": "10.0", "version": "10.0.15",
-  "packages": [ { "name": "windowsdesktop-runtime-10.0.15-win-x64.zip",
-    "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.15/windowsdesktop-runtime-10.0.15-win-x64.zip",
-    "sha512": "<releases.json의 hash>", "sizeBytes": 39170881 } ] },
+  "packages": [
+    { "name": "windowsdesktop-runtime-10.0.15-win-x64.zip",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.15/windowsdesktop-runtime-10.0.15-win-x64.zip",
+      "sha512": "<releases.json의 hash>", "sizeBytes": 39170881 },
+    { "name": "dotnet-runtime-10.0.15-win-x64.zip",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip",
+      "sha512": "<releases.json의 hash>", "sizeBytes": 36980907 }
+  ] },
 "appPackage": { "appDir": "app/2.0.0", "entry": "PDFMathTranslate.App.exe" }
 ```
-(런타임 패키지가 1개로 충분한지는 Phase 0 RT-01로 확정; 부족하면 `dotnet-runtime` zip 항목 추가)
+(Phase 0 RT-01 확정, R-1: `windowsdesktop-runtime` zip에는 `hostfxr`·`Microsoft.NETCore.App`이 없으므로 **두 zip 모두** `<root>\dotnet\`에 해제해야 한다. 런타임은 Updater가 별도로 프로비저닝하며 앱 zip에 넣지 않는다.)
+- R-2: net48 Launcher 스텁은 `app\<ver>\PDFMathTranslate.App.exe` 실행 전에 `<root>\dotnet\host\fxr\10.*` 및 `shared\Microsoft.WindowsDesktop.App\10.*` 존재를 확인한다. 누락 시 apphost 기본 오류 대화상자를 띄우지 않고 자체 복구 UI(런타임 재설치/v1.3.0 복구)를 표시한다.
 
 ## 3. v2 Updater의 마이그레이션 트랜잭션 (v1.3.0 → v2.0.0)
 
@@ -130,5 +136,6 @@ sequenceDiagram
   - 사용자 데이터: `PMT_USERDATA_ROOT`
   - 단일 인스턴스/UpdateLock 이름은 설치 경로 해시 기반이어야 함(v2 스텁·앱 모두) → Dev와 운영 동시 실행 가능.
   - 원본 설정 `~/.config/pdf2zh`는 엔진이 고정 경로로 사용(엔진 수정 불가). v2 브리지는 이 파일을 쓰지 않으며 읽지도 않는다(가져오기 기능 제외). 레거시 WebUI 테스트는 운영 설정을 바꿀 수 있으므로 **테스트 전 `config.v3.toml` 사본 백업 후 비교** 절차를 따른다.
+  - F-06: 브리지 오프라인 에셋 복원 시 `USERPROFILE` 하위 `.cache\babeldoc`에 약 **336 MB**가 생성된다(테스트 격리 홈마다 소요). 운영 환경은 기존 캐시를 재사용한다.
 - 업데이트 실증 테스트: 공개 저장소의 Release를 쓰지 않고, 격리 설치본의 `engine-manifest.json` `desktopRepo`를 **테스트 전용 저장소**(예: 사용자 소유 `PDFMathTranslate-Desktop-staging`)로 바꿔 v1.3.0 공개 바이너리가 그 저장소의 v2.0.0 테스트 릴리스로 업데이트되는지 검증(MIG-01). v1.3.0은 manifest의 `desktopRepo`를 그대로 사용함(확인됨: `new AppUpdateManager(root, engineManager.DesktopAppVersion, engineManager.DesktopRepo)`).
 - v2.0.0 개발 실패 시: 개인 PC 설치본은 변경되지 않았으므로 복구 작업 불필요. 테스트 루트 삭제로 종료.
