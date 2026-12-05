@@ -94,13 +94,13 @@ using System.Reflection;
             /r:System.IO.Compression.dll `
             /r:System.IO.Compression.FileSystem.dll `
             $asmInfoPath `
-            (Join-Path $repoRoot 'src\SetupApp.cs') `
-            (Join-Path $repoRoot 'src\MaintenanceCore.cs') `
-            (Join-Path $repoRoot 'src\MaintenanceDialog.cs') `
-            (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
-            (Join-Path $repoRoot 'src\Backend.cs') `
-            (Join-Path $repoRoot 'src\EngineManager.cs') `
-            (Join-Path $repoRoot 'src\AppUpdateManager.cs')
+            (Join-Path $repoRoot 'src\Setup\SetupApp.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Maintenance\MaintenanceCore.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle.WinForms\MaintenanceDialog.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs')
         if ($LASTEXITCODE -ne 0) { throw "Setup EXE compile failed ($LASTEXITCODE)" }
     } finally {
         if ([IO.File]::Exists($asmInfoPath)) { [IO.File]::Delete($asmInfoPath) }

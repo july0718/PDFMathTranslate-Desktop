@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $ver = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
 $setupExe = Join-Path $repoRoot "dist\PDFMathTranslate-Desktop-Setup-v$ver-win64.exe"
 $releaseZip = Join-Path $repoRoot "dist\PDFMathTranslate-Desktop-v$ver-win64.zip"

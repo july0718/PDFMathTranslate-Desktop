@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $ver = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
 $setupExe = Join-Path $repoRoot "dist\PDFMathTranslate-Desktop-Setup-v$ver-win64.exe"
 if (-not [IO.File]::Exists($setupExe)) { throw "Setup EXE not found: $setupExe" }
@@ -124,7 +124,7 @@ try {
         $probeCs = Join-Path $suite 'Probe.cs'
         [IO.File]::WriteAllText($probeCs, 'using System; using System.Threading; class P { static int Main(string[] a) { using (var b = new Backend(a[0], a[1], 17867)) { using (var c = new CancellationTokenSource(TimeSpan.FromMinutes(3))) b.EnsureReady(null, c.Token); b.StopOwned(); return 0; } } }')
         $probeExe = Join-Path $suite 'Probe.exe'
-        & $compiler /nologo /target:winexe /platform:x64 "/out:$probeExe" /r:System.Web.Extensions.dll $probeCs (Join-Path $repoRoot 'src\Backend.cs')
+        & $compiler /nologo /target:winexe /platform:x64 "/out:$probeExe" /r:System.Web.Extensions.dll $probeCs (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs')
         $popups4 = [ConsolePopupWatcher]::RunAndWatch($probeExe, "`"$realEngine`" `"$suite`"", 180000)
         if ($popups4.Count -gt 0) { throw ("Console popup detected during real pdf2zh.exe startup/shutdown: " + ($popups4 -join '; ')) }
         Write-Output 'PASS: Zero visible console windows during real pdf2zh.exe startup, Python child processes, and shutdown'

@@ -34,23 +34,23 @@ jobs:
 
       - name: Run Backend Integration Tests
         shell: pwsh
-        run: .\tests\Run-BackendTests.ps1
+        run: .\tests\legacy\Run-BackendTests.ps1
 
       - name: Run Engine Manager Tests
         shell: pwsh
-        run: .\tests\Run-EngineManagerTests.ps1
+        run: .\tests\legacy\Run-EngineManagerTests.ps1
 
       - name: Run App Self-Update & Rollback Tests
         shell: pwsh
-        run: .\tests\Run-AppUpdateTests.ps1
+        run: .\tests\legacy\Run-AppUpdateTests.ps1
 
       - name: Run Maintenance, Repair, Storage, Diagnostics & Uninstall Tests
         shell: pwsh
-        run: .\tests\Run-MaintenanceTests.ps1
+        run: .\tests\legacy\Run-MaintenanceTests.ps1
 
       - name: Run Installer Tests
         shell: pwsh
-        run: .\tests\Test-Installer.ps1
+        run: .\tests\legacy\Test-Installer.ps1
 
       - name: Package Release ZIP, Setup.exe, and SHA-256
         shell: pwsh
@@ -58,11 +58,11 @@ jobs:
 
       - name: Run Setup.exe Smoke Tests (Install, Repair, Uninstall)
         shell: pwsh
-        run: .\tests\Test-Setup.ps1
+        run: .\tests\legacy\Test-Setup.ps1
 
       - name: Run Zero-Console-Popup Verification
         shell: pwsh
-        run: .\tests\Test-NoConsoleWindows.ps1
+        run: .\tests\legacy\Test-NoConsoleWindows.ps1
 
       - name: Audit Release Artifacts
         shell: pwsh

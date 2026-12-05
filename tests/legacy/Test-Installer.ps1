@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $installerSrc = Join-Path $repoRoot 'installer\Install.ps1'
 $manifestSrc = Join-Path $repoRoot 'engine-manifest.json'
 $suite = Join-Path ([IO.Path]::GetTempPath()) ('pmt-install-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))

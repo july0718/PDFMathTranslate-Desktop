@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $updaterExe = Join-Path $repoRoot 'build\PDFMathTranslate-Updater.exe'
 if (-not [IO.File]::Exists($updaterExe)) {
@@ -22,10 +22,10 @@ try {
         /r:System.IO.Compression.dll `
         /r:System.IO.Compression.FileSystem.dll `
         (Join-Path $PSScriptRoot 'AppUpdateTests.cs') `
-        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
-        (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
-        (Join-Path $repoRoot 'src\EngineManager.cs') `
-        (Join-Path $repoRoot 'src\Backend.cs')
+        (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs')
     if ($LASTEXITCODE -ne 0) { throw "AppUpdateTests compile failed ($LASTEXITCODE)" }
 
     & $testExe $updaterExe $compiler

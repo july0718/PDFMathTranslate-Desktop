@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pmt-em-runner-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 [void][IO.Directory]::CreateDirectory($tmp)
@@ -17,9 +17,9 @@ try {
         /r:System.IO.Compression.dll `
         /r:System.IO.Compression.FileSystem.dll `
         (Join-Path $PSScriptRoot 'EngineManagerTests.cs') `
-        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
-        (Join-Path $repoRoot 'src\EngineManager.cs') `
-        (Join-Path $repoRoot 'src\Backend.cs')
+        (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs')
     if ($LASTEXITCODE -ne 0) { throw "EngineManagerTests compile failed ($LASTEXITCODE)" }
 
     & $testExe

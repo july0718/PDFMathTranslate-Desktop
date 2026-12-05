@@ -1,12 +1,12 @@
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pmt-backend-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 [void][IO.Directory]::CreateDirectory($tmp)
 
 try {
     # Compile Backend.cs against isolated test port 39641 without touching src/Backend.cs
-    $backendSource = [IO.File]::ReadAllText((Join-Path $repoRoot 'src\Backend.cs'), [Text.UTF8Encoding]::new($false))
+    $backendSource = [IO.File]::ReadAllText((Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs'), [Text.UTF8Encoding]::new($false))
     $backendTestSource = $backendSource.Replace('public const int DefaultPort = 7860;', 'public const int DefaultPort = 39641;').Replace('http://localhost:7860/', 'http://localhost:39641/')
     $backendCs = Join-Path $tmp 'Backend39641.cs'
     [IO.File]::WriteAllText($backendCs, $backendTestSource, [Text.UTF8Encoding]::new($false))
