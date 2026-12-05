@@ -9,7 +9,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+#if !NET
 using System.Web.Script.Serialization;
+#endif
 
 public enum CompatibilityStatus
 {
@@ -382,7 +384,7 @@ public sealed class EngineManager
             EnableTls12();
             string url = apiBaseUrl + "/repos/" + EngineRepo + "/releases?per_page=15";
             string json = HttpGetString(url, 15000);
-            var rawList = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as object[];
+            var rawList = JsonCompat.DeserializeArray(json, 8 * 1024 * 1024);
             if (rawList == null) throw new InvalidOperationException("GitHub Releases 응답 형식을 해석할 수 없습니다.");
 
             var releases = new List<EngineReleaseInfo>();
@@ -915,7 +917,7 @@ public sealed class EngineManager
             { "previousExePath", MakeRelativeIfUnderRoot(previousExePath) },
             { "updatedAt", DateTime.UtcNow.ToString("O") }
         };
-        string json = new JavaScriptSerializer().Serialize(state);
+        string json = JsonCompat.Serialize(state);
         string temp = activeFile + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         File.WriteAllText(temp, json, Encoding.UTF8);
         if (File.Exists(activeFile)) File.Delete(activeFile);
@@ -1061,7 +1063,7 @@ public sealed class EngineManager
                 { "checkedAt", result.CheckedAt },
                 { "releases", list }
             };
-            File.WriteAllText(cacheFile, new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.Serialize(payload), Encoding.UTF8);
+            File.WriteAllText(cacheFile, JsonCompat.Serialize(payload, 8 * 1024 * 1024), Encoding.UTF8);
         }
         catch { }
     }
@@ -1105,7 +1107,7 @@ public sealed class EngineManager
                 { "releaseNotes", info.ReleaseNotes },
                 { "htmlUrl", info.HtmlUrl }
             };
-            File.WriteAllText(appCacheFile, new JavaScriptSerializer().Serialize(payload), Encoding.UTF8);
+            File.WriteAllText(appCacheFile, JsonCompat.Serialize(payload), Encoding.UTF8);
         }
         catch { }
     }
@@ -1151,12 +1153,14 @@ public sealed class EngineManager
 
     private static void EnableTls12()
     {
+#if !NET
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
     }
 
     private static Dictionary<string, object> DeserializeDict(string json)
     {
-        return new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as Dictionary<string, object>;
+        return JsonCompat.DeserializeDictionary(json, 8 * 1024 * 1024);
     }
 
     private static Dictionary<string, object> GetDict(Dictionary<string, object> d, string key)

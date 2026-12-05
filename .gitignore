@@ -2,6 +2,8 @@
 build/
 dist/
 vendor/
+bin/
+obj/
 *.exe
 *.dll
 *.pdb

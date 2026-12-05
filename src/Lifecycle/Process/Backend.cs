@@ -10,7 +10,9 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+#if !NET
 using System.Web.Script.Serialization;
+#endif
 using Microsoft.Win32.SafeHandles;
 
 // The UI creates one Backend and calls EnsureReady on a worker thread.
@@ -59,7 +61,7 @@ public sealed class Backend : IDisposable
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
                 if (response.StatusCode != HttpStatusCode.OK) return false;
-                var dict = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                var dict = JsonCompat.DeserializeDictionary(reader.ReadToEnd());
                 object q;
                 if (dict != null && dict.TryGetValue("queue_size", out q) && q != null)
                 {
@@ -219,9 +221,8 @@ public sealed class Backend : IDisposable
                     if (body.Length + count > maxBytes || elapsed.Elapsed.TotalSeconds > 8) return Identity.Other;
                     body.Write(buffer, 0, count);
                 }
-                var serializer = new JavaScriptSerializer { MaxJsonLength = maxBytes };
                 object decoded;
-                try { decoded = serializer.DeserializeObject(Encoding.UTF8.GetString(body.ToArray())); }
+                try { decoded = JsonCompat.DeserializeObject(Encoding.UTF8.GetString(body.ToArray()), maxBytes); }
                 catch (ArgumentException) { return Identity.Other; }
                 catch (InvalidOperationException) { return Identity.Other; }
                 var config = decoded as Dictionary<string, object>;

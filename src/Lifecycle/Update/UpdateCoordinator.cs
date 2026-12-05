@@ -5,7 +5,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+#if !NET
 using System.Web.Script.Serialization;
+#endif
 
 public sealed class UpdateTransactionState
 {
@@ -141,7 +143,7 @@ public static class UpdateCoordinator
         if (!File.Exists(path)) return null;
         try
         {
-            var dict = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+            var dict = JsonCompat.DeserializeDictionary(File.ReadAllText(path, Encoding.UTF8));
             if (dict == null) return null;
             return new UpdateTransactionState
             {
@@ -173,7 +175,7 @@ public static class UpdateCoordinator
             { "errorMessage", state.ErrorMessage ?? "" },
             { "updatedAt", DateTime.UtcNow.ToString("O") }
         };
-        string json = new JavaScriptSerializer().Serialize(payload);
+        string json = JsonCompat.Serialize(payload);
         string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         File.WriteAllText(tmp, json, Encoding.UTF8);
         ReplaceFileWithRetry(tmp, path);
@@ -201,7 +203,7 @@ public static class UpdateCoordinator
         string receiptPath = Path.Combine(full, "desktop-install.json");
         if (!File.Exists(receiptPath))
             throw new InvalidOperationException("유효한 PDFMathTranslate Desktop 설치 경로가 아닙니다 (desktop-install.json 누락): " + full);
-        var dict = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(receiptPath, Encoding.UTF8)) as Dictionary<string, object>;
+        var dict = JsonCompat.DeserializeDictionary(File.ReadAllText(receiptPath, Encoding.UTF8));
         if (dict == null || !string.Equals(GetStr(dict, "product"), "PDFMathTranslate-Desktop", StringComparison.Ordinal))
             throw new InvalidOperationException("desktop-install.json 제품 식별자가 일치하지 않습니다.");
     }
@@ -258,7 +260,7 @@ public static class UpdateCoordinator
         string receiptPath = Path.Combine(Path.GetFullPath(installRoot), "desktop-install.json");
         Dictionary<string, object> dict = null;
         if (File.Exists(receiptPath))
-            dict = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(receiptPath, Encoding.UTF8)) as Dictionary<string, object>;
+            dict = JsonCompat.DeserializeDictionary(File.ReadAllText(receiptPath, Encoding.UTF8));
         if (dict == null) dict = new Dictionary<string, object>();
 
         dict["product"] = "PDFMathTranslate-Desktop";
@@ -269,7 +271,7 @@ public static class UpdateCoordinator
         dict["updatedAt"] = DateTime.UtcNow.ToString("O");
 
         string tmp = receiptPath + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-        File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(dict), Encoding.UTF8);
+        File.WriteAllText(tmp, JsonCompat.Serialize(dict), Encoding.UTF8);
         ReplaceFileWithRetry(tmp, receiptPath);
     }
 

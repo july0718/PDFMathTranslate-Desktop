@@ -6,7 +6,9 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Text;
+#if !NET
 using System.Web.Script.Serialization;
+#endif
 using Microsoft.Win32;
 
 public enum DiagSeverity { Ok, Warning, Error }
@@ -562,7 +564,9 @@ public static class EnvironmentDiagnostics
         {
             try
             {
+#if !NET
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
                 var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + em.DesktopRepo + "/releases/latest");
                 req.UserAgent = "PDFMathTranslate-Desktop/" + em.DesktopAppVersion;
                 req.Timeout = 6000;
@@ -644,7 +648,7 @@ public static class RepairManager
                     { "activeTag", eng.Tag == "미설치" ? EngineManager.DefaultStableTag : eng.Tag },
                     { "release", "pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64" }
                 };
-                File.WriteAllText(receiptPath, new JavaScriptSerializer().Serialize(d), Encoding.UTF8);
+                File.WriteAllText(receiptPath, JsonCompat.Serialize(d), Encoding.UTF8);
             }
             else
             {

@@ -17,7 +17,7 @@ try {
     & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$fixtureExe" (Join-Path $PSScriptRoot 'BackendFixture.cs')
     if ($LASTEXITCODE -ne 0) { throw "Fixture compile failed ($LASTEXITCODE)" }
 
-    & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$integrationExe" /r:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'BackendIntegration.cs') $backendCs
+    & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$integrationExe" /r:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'BackendIntegration.cs') (Join-Path $repoRoot 'src\Lifecycle\Json\JsonCompat.cs') $backendCs
     if ($LASTEXITCODE -ne 0) { throw "Integration compile failed ($LASTEXITCODE)" }
 
     & $integrationExe

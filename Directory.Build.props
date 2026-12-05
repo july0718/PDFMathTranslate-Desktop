@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+    <AppVersion>$([System.IO.File]::ReadAllText('$(RepoRoot)VERSION').Trim())</AppVersion>
+    <Version>$(AppVersion)</Version>
+    <AssemblyVersion>$(AppVersion).0</AssemblyVersion>
+    <FileVersion>$(AppVersion).0</FileVersion>
+    <InformationalVersion>$(AppVersion)</InformationalVersion>
+    <Product>PDFMathTranslate Desktop</Product>
+    <Company>PDFMathTranslate Desktop (Unofficial)</Company>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!-- Fallback to Windows built-in .NET Framework 4.8 assemblies when the targeting pack is not installed (no NuGet needed). -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48' And !Exists('$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\mscorlib.dll')">
+    <FrameworkPathOverride>$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319</FrameworkPathOverride>
+  </PropertyGroup>
+</Project>

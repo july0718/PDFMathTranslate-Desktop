@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>PDFMathTranslate-Updater</AssemblyName>
+    <AssemblyTitle>PDFMathTranslate Desktop</AssemblyTitle>
+    <ApplicationIcon>..\..\assets\desktop.ico</ApplicationIcon>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+  <!-- Source-linked Lifecycle & Lifecycle.WinForms (single-file runner requirement, zero external DLLs) -->
+  <ItemGroup>
+    <Compile Include="..\Lifecycle\**\*.cs" Exclude="..\Lifecycle\obj\**;..\Lifecycle\bin\**" Link="Lifecycle\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Lifecycle.WinForms\MaintenanceDialog.cs" Link="Lifecycle.WinForms\MaintenanceDialog.cs" />
+  </ItemGroup>
+</Project>

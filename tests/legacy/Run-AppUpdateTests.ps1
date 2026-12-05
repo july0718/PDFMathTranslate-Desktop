@@ -22,6 +22,7 @@ try {
         /r:System.IO.Compression.dll `
         /r:System.IO.Compression.FileSystem.dll `
         (Join-Path $PSScriptRoot 'AppUpdateTests.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Json\JsonCompat.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `

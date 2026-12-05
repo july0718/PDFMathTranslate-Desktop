@@ -8,7 +8,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+#if !NET
 using System.Web.Script.Serialization;
+#endif
 
 public sealed class AppUpdateRelease
 {
@@ -194,7 +196,7 @@ public sealed class AppUpdateManager
             EnableTls12();
             string url = apiBaseUrl + "/repos/" + desktopRepo + "/releases?per_page=10";
             string json = HttpGetString(url, 15000);
-            var rawList = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as object[];
+            var rawList = JsonCompat.DeserializeArray(json, 8 * 1024 * 1024);
             if (rawList == null) throw new InvalidOperationException("GitHub Releases 응답을 해석할 수 없습니다.");
 
             Dictionary<string, object> chosenRel = null;
@@ -637,7 +639,7 @@ public sealed class AppUpdateManager
                 { "sha256", r.Sha256 ?? "" },
                 { "sizeBytes", r.SizeBytes }
             };
-            File.WriteAllText(cacheFile, new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 }.Serialize(payload), Encoding.UTF8);
+            File.WriteAllText(cacheFile, JsonCompat.Serialize(payload, 4 * 1024 * 1024), Encoding.UTF8);
         }
         catch { }
     }
@@ -668,11 +670,16 @@ public sealed class AppUpdateManager
         return "업데이트 서버에 연결할 수 없습니다: " + ex.Message;
     }
 
-    private static void EnableTls12() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
+    private static void EnableTls12()
+    {
+#if !NET
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
+    }
 
     private static Dictionary<string, object> DeserializeDict(string json)
     {
-        return new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as Dictionary<string, object>;
+        return JsonCompat.DeserializeDictionary(json, 8 * 1024 * 1024);
     }
 
     private static string GetStr(Dictionary<string, object> d, string k)

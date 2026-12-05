@@ -95,6 +95,7 @@ using System.Reflection;
             /r:System.IO.Compression.FileSystem.dll `
             $asmInfoPath `
             (Join-Path $repoRoot 'src\Setup\SetupApp.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Json\JsonCompat.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Maintenance\MaintenanceCore.cs') `
             (Join-Path $repoRoot 'src\Lifecycle.WinForms\MaintenanceDialog.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
