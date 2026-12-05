@@ -14,7 +14,8 @@
 | 1 | `5984d7e` | `[v2 Phase 5] add Restore-PdfJs.ps1 (6.5.438), pmt-bridge.js, same-origin doc spec, and packaging` |
 | 2 | `4b3faf7` | `[v2 Phase 5] implement DocumentTokenRegistry, WebViewSecurityPolicy, PdfViewerHost, and UT-VIEW-01/02` |
 | 3 | `fee2847` | `[v2 Phase 5] implement ViewerViewModel, ViewerPage, MainWindow/History/Translate wiring, and UT-VIEW-03` |
-| 4 | *(본 커밋)* | `[v2 Phase 5] switch to Option (b) pmt-doc.local CORS, add PDF.js notices, and record PT-01~03 results` |
+| 4 | `2e79ac1` | `[v2 Phase 5] switch to Option (b) pmt-doc.local CORS, add PDF.js notices, and record PT-01~03 results` |
+| 5 | *(본 커밋)* | `[v2 Phase 5] harden WebView2 security policy, hide open/download buttons, and re-measure PT-01~03` |
 
 ## 2. 핵심 설계 결정 및 원본 패치 목록
 
@@ -62,37 +63,46 @@
 - `THIRD_PARTY_NOTICES.md`: PDF.js `6.5.438` Apache-2.0 고지, Adobe CMap, OpenJPEG/JBIG2/QCMS 고지 추가 완료.
 
 ### 3.2 .NET 단위·통합 테스트 (`dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"`)
-- 총 **120건 / 120건 PASS** (실패 0, 건너뜀 0)
+- 총 **140건 / 140건 PASS** (실패 0, 건너뜀 0)
   - `PDFMathTranslate.Lifecycle.Tests` (`net10.0-windows`): 17 / 17
   - `PDFMathTranslate.Lifecycle.Tests` (`net48`): 17 / 17
   - `PDFMathTranslate.Core.Tests` (`net10.0`): 56 / 56
-  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): 18 / 18 (`UT-VIEW-01` 토큰/단일파일/Range 206/폐기 404, `UT-VIEW-02` 보안 허용목록/차단, Phase 4 `IT-BR-01` 2회차 `job.log` 보존 포함)
+  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): 38 / 38 (`UT-VIEW-01` 토큰/단일파일/Range 206/폐기 404, `UT-VIEW-02` 허용목록·`FrameNavigationStarting`·최상위 `blob:` 차단·`IsAllowedWebMessageSource`·`ShouldCancelDownload` 21케이스, Phase 4 `IT-BR-01` 2회차 `job.log` 보존 포함)
   - `PDFMathTranslate.App.Tests` (`net10.0-windows`): 12 / 12 (`UT-VIEW-03` 동기 스크롤 재귀 방지·100ms 디바운스·페이지 수 불일치 비활성·`LoadFromTranslation`)
 
-### 3.3 레거시 회귀 테스트 (`LEG-01~06`) 및 보호 기준선
+### 3.3 보안 보강 내역 (커밋 5)
+- `FrameNavigationStarting`: `WebViewSecurityPolicy.EvaluateFrameNavigation` 적용(CSP `frame-src 'none'`과 이중 방어).
+- `WebMessageReceived`: `e.Source`가 `https://pmt-viewer.local/`로 시작하지 않으면 무시(`IsAllowedWebMessageSource`).
+- `DownloadStarting`: 모든 다운로드 취소(`e.Cancel = true; e.Handled = true`) + `pmt-bridge.js`에서 PDF.js 내장 열기·다운로드·저장 버튼(`downloadButton`, `secondaryDownload`, `secondaryOpenFile`, `pdfjs-open-file-button`, `pdfjs-save-button`)을 DOM `hidden`/`disabled`로 비활성화(인쇄 버튼 유지, 인라인 스타일 미사용으로 CSP 콘솔 오류 0건).
+- 최상위 `blob:` 내비게이션: 차단(`ViewerNavigationDecision.Block`). PDF.js 워커·이미지용 blob은 하위 리소스이므로 CSP `worker-src 'self' blob:; img-src 'self' blob: data:;`로 정상 동작하며 최상위 `blob:` 내비게이션은 불필요.
+- `SetVirtualHostNameToFolderMapping`: 접근 수준을 `CoreWebView2HostResourceAccessKind.DenyCors`로 변경.
+
+### 3.4 레거시 회귀 테스트 (`LEG-01~06`) 및 보호 기준선
 - `Run-BackendTests`, `Run-EngineManagerTests`, `Run-AppUpdateTests`, `Run-MaintenanceTests`, `Test-Installer`, `Package.ps1`, `Test-Setup`, `Test-NoConsoleWindows`: **전 항목 PASS**
 - `%USERPROFILE%\.config\pdf2zh\config.v3.toml` SHA-256: `abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc` (**불변**)
 - 레거시 `root\WebView2` 폴더: **미생성/무변경** 확인 (뷰어 프로필은 `userdata\WebView2Viewer`에만 격리 생성).
 
-## 4. 실측 결과 (`RE-01` 뷰어 표시, `PT-01~03`, CSP 콘솔 오류 0건)
+## 4. 실측 결과 (`RE-01` 뷰어 표시, `PT-01~03`, CSP 콘솔 오류 0건, 사용자 수동 시연)
 
-격리 WPF WebView2 하네스(`.devenv\work\pt-viewer-probe`, 실제 `PdfViewerHost` + `vendor\pdfviewer` + `DocumentTokenRegistry` + `SharedViewerEnvironmentProvider` 사용)로 실측:
+### 4.1 자동화 실측 (격리 WPF WebView2 하네스 `.devenv\work\pt-viewer-probe`, 실제 `PdfViewerHost` + `vendor\pdfviewer`)
 
-| 항목 | 측정 대상 | 실측 결과 | 판정 |
+| 항목 | 측정 방식 / 목표 | 실측 결과 | 판정 |
 |---|---|---|---|
-| **CSP 콘솔 오류** | CDP `Log.enable` + `Runtime.enable` | **`CONSOLE_ERRORS=0`** (강화 CSP 적용 상태) | **PASS** |
-| **RE-01 뷰어 표시** | Phase 4 한글 번역본 `re04-a-1p.ko.dual.pdf` (184 KB, 1p) | `DocumentLoaded` **723 ms** (1페이지 정상 렌더) | **PASS** |
-| **PT-01 (1,000p 첫 페이지)** | 1,000페이지 텍스트 PDF (354 KB) | `DocumentLoaded` **224 ms** (목표 ≤ 3,000 ms) | **PASS** |
-| **PT-02 (1→500p 이동)** | 1,000페이지 PDF `GoToPage(500)` | `page=500` 확인 (**1,856 ms**, `ExecuteScriptAsync` 왕복 포함) | **PASS** |
-| **PT-03 (메모리)** | 단일 모드 → 좌우 비교 모드(1,000p 2개 인스턴스) | 비교 모드 추가 델타 **+188.0 MB** (호스트 전체 `msedgewebview2.exe` 합산: 단일 1,326.9 MB → 비교 1,514.9 MB) | **PASS** |
-| **프로필 격리** | `userdata\WebView2Viewer` vs `root\WebView2` | `userdata\WebView2Viewer` 생성 확인, `root\WebView2` 미생성 | **PASS** |
+| **CSP 콘솔 오류** | CDP `Log.enable` + `Runtime.enable` (`DenyCors` + 강화 CSP + 버튼 숨김 적용) | **`CONSOLE_ERRORS=0`** (`dl=true, sdl=true, sof=true, pr=false`) | **PASS** |
+| **RE-01 뷰어 표시** | Phase 4 한글 번역본 `re04-a-1p.ko.dual.pdf` (184 KB, 1p) | `DocumentLoaded` **640 ms** (1페이지 정상 렌더) | **PASS** |
+| **PT-01 (1,000p 첫 페이지)** | 1,000p 텍스트 PDF (354 KB), 목표 ≤ 3,000 ms | `DocumentLoaded` **206 ms** | **PASS** |
+| **PT-02 (1→500, 500→999, 999→1)** | 뷰어 내부 `performance.now()` (`app.page = target` → `pagerendered`, 5회 반복), 목표 ≤ 1,000 ms | `1→500`: `[184.4, 0.3, 0.2, 0.2, 0.2]` (최대 **184.4 ms**)<br>`500→999`: `[29.4, 0.6, 0.1, 0.1, 0.1]` (최대 **29.4 ms**)<br>`999→1`: `[1.0, 0.7, 0.1, 0.1, 0.1]` (최대 **1.0 ms**) | **PASS** |
+| **PT-03 (비교 모드 메모리)** | `CoreWebView2.BrowserProcessId` 및 그 자식 프로세스만 합산(타 앱 WebView2 제외), 1,000p 2개 열고 양쪽 1,000p 끝까지 스크롤 후 측정, 목표 ≤ 1.5 GB (1,536 MB) | 단일(6 procs): Private **348.4 MB** / Working Set **507.1 MB**<br>비교(7 procs): Private **479.9 MB** / Working Set **670.8 MB** | **PASS** |
+| **프로필 격리** | `userdata\WebView2Viewer` vs `root\WebView2` | `userdata\WebView2Viewer`만 생성, `root\WebView2` 미생성 | **PASS** |
+
+### 4.2 사용자 GUI 수동 시연 결과 (2026-12-06 실시) — **PASS**
+- 통과: 기록 화면에서 뷰어 열기, 원본/Mono/Dual 전환, 좌우 비교 및 동기 스크롤, 확대·검색, 외부 링크 확인 대화상자, `file:`/`javascript:` 링크 차단, 1,000p 열기 및 이동, 외부 프로그램으로 열기, `userdata\WebView2Viewer`만 생성, 레거시 `WebView2` 폴더 미생성, 앱 로그 경고·오류 0건, `config.v3.toml` 해시 불변.
 
 ## 5. 미실행 항목 (정직 기록)
 
 | 항목 | 상태 | 사유 / 예정 |
 |---|---|---|
-| 원격 GitHub Actions CI | 미실행 | 사용자 수동 시연 및 Phase 5 승인·push 승인 후 실행 예정 |
-| 사용자 GUI 수동 시연 (`UI-06`: 단일/비교 보기, 동기 스크롤, 검색, 외부 링크 차단/확인, WebView2 폴백) | 대기 중 | 아래 §6 절차로 사용자 수동 시연 예정 |
+| 원격 GitHub Actions CI | 미실행 | 사용자 push 승인 후 실행 및 결과 보고 예정 |
 
 ## 6. Phase 5 수동 시연 절차 (격리 환경)
 

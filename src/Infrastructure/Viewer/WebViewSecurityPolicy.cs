@@ -36,15 +36,8 @@ public static class WebViewSecurityPolicy
             return ViewerNavigationDecision.Block;
         }
 
-        // Allow internal PDF.js blobs created under our own origin
-        if (uri.Scheme.Equals("blob", StringComparison.OrdinalIgnoreCase))
-        {
-            return trimmed.StartsWith("blob:https://pmt-viewer.local/", StringComparison.OrdinalIgnoreCase)
-                ? ViewerNavigationDecision.Allow
-                : ViewerNavigationDecision.Block;
-        }
-
-        // Block dangerous schemes unconditionally
+        // Block top-level blob: navigation unconditionally (PDF.js worker/image blobs are
+        // subresources covered by CSP worker-src/img-src, never top-level navigations).
         if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
             !uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase))
         {
@@ -63,6 +56,17 @@ public static class WebViewSecurityPolicy
         // External http/https links from PDF annotations -> cancel in-frame and prompt user
         return ViewerNavigationDecision.PromptExternalBrowser;
     }
+
+    public static ViewerNavigationDecision EvaluateFrameNavigation(string? rawUri)
+        => EvaluateNavigation(rawUri);
+
+    public static bool IsAllowedWebMessageSource(string? sourceUri)
+    {
+        if (string.IsNullOrWhiteSpace(sourceUri)) return false;
+        return sourceUri.Trim().StartsWith(ViewerOrigin + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool ShouldCancelDownload(string? rawUri) => true;
 
     public static bool ShouldCancelNewWindow(string? rawUri) => true;
 }

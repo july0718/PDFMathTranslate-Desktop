@@ -78,11 +78,11 @@ public sealed class PdfViewerInfrastructureTests
     [InlineData("https://pmt-viewer.local/web/viewer.html?mode=compare", ViewerNavigationDecision.Allow)]
     [InlineData("https://pmt-doc.local/0123456789abcdef0123456789abcdef", ViewerNavigationDecision.Allow)]
     [InlineData("about:blank", ViewerNavigationDecision.Allow)]
-    [InlineData("blob:https://pmt-viewer.local/abc-123", ViewerNavigationDecision.Allow)]
+    [InlineData("blob:https://pmt-viewer.local/abc-123", ViewerNavigationDecision.Block)]
+    [InlineData("blob:https://evil.example/abc-123", ViewerNavigationDecision.Block)]
     [InlineData("file:///C:/Windows/System32/cmd.exe", ViewerNavigationDecision.Block)]
     [InlineData("javascript:alert(1)", ViewerNavigationDecision.Block)]
     [InlineData("data:text/html,<script>alert(1)</script>", ViewerNavigationDecision.Block)]
-    [InlineData("blob:https://evil.example/abc-123", ViewerNavigationDecision.Block)]
     [InlineData("http://pmt-viewer.local/web/viewer.html", ViewerNavigationDecision.PromptExternalBrowser)]
     [InlineData("https://arxiv.org/abs/2301.00001", ViewerNavigationDecision.PromptExternalBrowser)]
     [InlineData("http://example.com/paper", ViewerNavigationDecision.PromptExternalBrowser)]
@@ -91,6 +91,23 @@ public sealed class PdfViewerInfrastructureTests
         ViewerNavigationDecision expected)
     {
         Assert.Equal(expected, WebViewSecurityPolicy.EvaluateNavigation(uri));
+        Assert.Equal(expected, WebViewSecurityPolicy.EvaluateFrameNavigation(uri));
         Assert.True(WebViewSecurityPolicy.ShouldCancelNewWindow(uri));
+        Assert.True(WebViewSecurityPolicy.ShouldCancelDownload(uri));
+    }
+
+    [Theory]
+    [InlineData("https://pmt-viewer.local/web/viewer.html", true)]
+    [InlineData("https://pmt-viewer.local/web/viewer.html?mode=compare", true)]
+    [InlineData("https://pmt-doc.local/0123456789abcdef0123456789abcdef", false)]
+    [InlineData("http://pmt-viewer.local/web/viewer.html", false)]
+    [InlineData("https://pmt-viewer.local.evil.example/web/viewer.html", false)]
+    [InlineData("https://evil.example/", false)]
+    [InlineData("about:blank", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void UT_VIEW_02_WebMessageSource_OnlyAcceptsViewerOrigin(string? source, bool expectedAllowed)
+    {
+        Assert.Equal(expectedAllowed, WebViewSecurityPolicy.IsAllowedWebMessageSource(source));
     }
 }

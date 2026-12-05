@@ -20,7 +20,28 @@ function postToHost(payload) {
   }
 }
 
+function hideBuiltInFileAndDownloadButtons() {
+  // Hide PDF.js built-in open/download/save buttons (print remains available);
+  // uses DOM hidden attribute (zero inline styles -> 0 CSP issues).
+  const idsToHide = [
+    "openFile",
+    "secondaryOpenFile",
+    "downloadButton",
+    "secondaryDownload",
+    "pdfjs-open-file-button",
+    "pdfjs-save-button",
+  ];
+  for (const id of idsToHide) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.hidden = true;
+      el.setAttribute("disabled", "true");
+    }
+  }
+}
+
 document.addEventListener("webviewerloaded", () => {
+  hideBuiltInFileAndDownloadButtons();
   const options = window.PDFViewerApplicationOptions;
   if (options) {
     options.set("defaultUrl", "");
@@ -37,6 +58,7 @@ document.addEventListener("webviewerloaded", () => {
   if (!app || !app.initializedPromise) return;
 
   app.initializedPromise.then(() => {
+    hideBuiltInFileAndDownloadButtons();
     initialized = true;
     const bus = app.eventBus;
     if (bus) {

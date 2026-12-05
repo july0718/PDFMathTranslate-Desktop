@@ -117,7 +117,7 @@ public partial class PdfViewerHost : UserControl, IDisposable
             core.SetVirtualHostNameToFolderMapping(
                 WebViewSecurityPolicy.ViewerHost,
                 _viewerAssetsDir,
-                CoreWebView2HostResourceAccessKind.Allow);
+                CoreWebView2HostResourceAccessKind.DenyCors);
 
             core.AddWebResourceRequestedFilter(
                 DocumentTokenRegistry.DocumentUrlPrefix + "*",
@@ -125,7 +125,9 @@ public partial class PdfViewerHost : UserControl, IDisposable
 
             core.WebResourceRequested += OnWebResourceRequested;
             core.NavigationStarting += OnNavigationStarting;
+            core.FrameNavigationStarting += OnFrameNavigationStarting;
             core.NewWindowRequested += OnNewWindowRequested;
+            core.DownloadStarting += OnDownloadStarting;
             core.WebMessageReceived += OnWebMessageReceived;
 
             _isInitialized = true;
@@ -305,6 +307,23 @@ public partial class PdfViewerHost : UserControl, IDisposable
         }
     }
 
+    private void OnFrameNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (WebViewSecurityPolicy.EvaluateFrameNavigation(e.Uri) != ViewerNavigationDecision.Allow)
+        {
+            e.Cancel = true;
+        }
+    }
+
+    private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        if (WebViewSecurityPolicy.ShouldCancelDownload(e.DownloadOperation?.Uri))
+        {
+            e.Cancel = true;
+            e.Handled = true;
+        }
+    }
+
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
@@ -336,6 +355,11 @@ public partial class PdfViewerHost : UserControl, IDisposable
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (!WebViewSecurityPolicy.IsAllowedWebMessageSource(e.Source))
+        {
+            return;
+        }
+
         try
         {
             using JsonDocument doc = JsonDocument.Parse(e.WebMessageAsJson);
