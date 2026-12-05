@@ -170,12 +170,37 @@ class Pdf2zhNext210Adapter:
         for key, value in list((provider.get("fields") or {}).items()) + list((start.get("secrets") or {}).items()):
             if value is None:
                 continue
+            if str(key).startswith("term__"):
+                continue
             cli_key = "--" + str(key).replace("_", "-")
             if isinstance(value, bool):
                 if value:
                     argv.append(cli_key)
             else:
                 argv += [cli_key, str(value)]
+
+        term_provider = start.get("termProvider")
+        if isinstance(term_provider, dict) and term_provider.get("engineType"):
+            term_engine = str(term_provider["engineType"])
+            argv.append("--term-" + term_engine.lower())
+            for key, value in (term_provider.get("fields") or {}).items():
+                if value is None:
+                    continue
+                cli_key = "--term-" + str(key).replace("_", "-")
+                if isinstance(value, bool):
+                    if value:
+                        argv.append(cli_key)
+                else:
+                    argv += [cli_key, str(value)]
+            for key, value in (start.get("secrets") or {}).items():
+                if value is None or not str(key).startswith("term__"):
+                    continue
+                raw_field = str(key)[len("term__"):]
+                argv += ["--term-" + raw_field.replace("_", "-"), str(value)]
+            if term_provider.get("qpsOverride") is not None:
+                argv += ["--term-qps", str(term_provider["qpsOverride"])]
+            if term_provider.get("poolMaxWorkersOverride") is not None:
+                argv += ["--term-pool-max-workers", str(term_provider["poolMaxWorkersOverride"])]
 
         argv += ["--lang-in", str(opts.get("langIn") or "en")]
         argv += ["--lang-out", str(opts.get("langOut") or "ko")]

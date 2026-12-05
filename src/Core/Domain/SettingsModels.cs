@@ -110,4 +110,5 @@ public sealed record TranslationJobSnapshot(
 public sealed record PersistedJobPayload(
     TranslationOptions Options,
     IReadOnlyDictionary<string, JsonElement>? ProviderFields = null,
-    IReadOnlyDictionary<string, string>? ProviderSecretRefs = null);
+    IReadOnlyDictionary<string, string>? ProviderSecretRefs = null,
+    TranslationProviderConfig? TermProvider = null);

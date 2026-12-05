@@ -15,7 +15,8 @@ public sealed record EnqueueJobCommand(
     TranslationProviderConfig Provider,
     string ProviderDisplayName,
     int Priority = 0,
-    string? ParentId = null);
+    string? ParentId = null,
+    TranslationProviderConfig? TermProvider = null);
 
 public delegate IReadOnlyList<string> FinalizeOutputsDelegate(
     TranslationResult result,
@@ -33,6 +34,7 @@ public sealed class JobCoordinator : IAsyncDisposable
         public required TranslationJobSnapshot Snapshot;
         public required TranslationOptions Options;
         public required TranslationProviderConfig Provider;
+        public TranslationProviderConfig? TermProvider;
         public required string OptionsJson;
         public ProgressEstimator? Estimator;
         public string EtaDisplay = "계산 중";
@@ -143,6 +145,7 @@ public sealed class JobCoordinator : IAsyncDisposable
                     Snapshot = snap,
                     Options = payload.Options,
                     Provider = provider,
+                    TermProvider = payload.TermProvider,
                     OptionsJson = rawJson
                 };
             }
@@ -160,7 +163,8 @@ public sealed class JobCoordinator : IAsyncDisposable
         var payload = new PersistedJobPayload(
             cmd.Options,
             cmd.Provider.Fields,
-            cmd.Provider.SecretRefs);
+            cmd.Provider.SecretRefs,
+            cmd.TermProvider);
         string optionsJson = JsonSerializer.Serialize(payload);
         var snapshot = new TranslationJobSnapshot(
             Id: jobId,
@@ -191,6 +195,7 @@ public sealed class JobCoordinator : IAsyncDisposable
             Snapshot = snapshot,
             Options = cmd.Options,
             Provider = cmd.Provider,
+            TermProvider = cmd.TermProvider,
             OptionsJson = optionsJson
         };
 
@@ -535,6 +540,25 @@ public sealed class JobCoordinator : IAsyncDisposable
             _eventLog.LogJobEvent(jobId, jobRoot, "Information",
                 $"Job started (attempt={job.Snapshot.Attempt}, input={Path.GetFileName(job.Snapshot.InputPath)}, output={job.Snapshot.OutputFolder})");
 
+            // Validate attached glossary files exist before starting engine
+            string? glossaryMissingError = GlossaryService.ValidateAttachedPathsExist(job.Options.GlossaryPaths);
+            if (!string.IsNullOrEmpty(glossaryMissingError))
+            {
+                TransitionState(job, JobTrigger.ErrorOccurred, out _);
+                lock (_stateGate)
+                {
+                    job.Snapshot = job.Snapshot with
+                    {
+                        FinishedAt = _clock.UtcNow,
+                        Error = new TranslationError(ErrorCode.InputNotFound, "Error.GlossaryNotFound", null, glossaryMissingError, Retryable: false)
+                    };
+                }
+                await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                _eventLog.LogJobEvent(jobId, jobRoot, "Error", glossaryMissingError);
+                NotifyChanged(job.Snapshot);
+                return;
+            }
+
             // Resolve secrets in memory only
             var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
             if (job.Provider.SecretRefs is not null)
@@ -545,6 +569,14 @@ public sealed class JobCoordinator : IAsyncDisposable
                     if (!string.IsNullOrEmpty(val)) secrets[kv.Key] = val;
                 }
             }
+            if (job.TermProvider?.SecretRefs is not null)
+            {
+                foreach (var kv in job.TermProvider.SecretRefs)
+                {
+                    string? val = await _secretStore.GetAsync(kv.Value, CancellationToken.None).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(val)) secrets["term__" + kv.Key] = val;
+                }
+            }
 
             var req = new TranslationRequest(
                 JobId: jobId,
@@ -552,6 +584,7 @@ public sealed class JobCoordinator : IAsyncDisposable
                 WorkDir: workOut,
                 Options: job.Options,
                 Provider: job.Provider,
+                TermProvider: job.TermProvider,
                 Secrets: secrets);
 
             await using ITranslationSession session = await _backend!.StartTranslationAsync(req, CancellationToken.None).ConfigureAwait(false);

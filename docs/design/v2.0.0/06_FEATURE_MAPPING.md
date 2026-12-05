@@ -22,7 +22,7 @@
 | Mono/Dual 출력 | `no_mono`, `no_dual` | 문서 번역 | B | BR |
 | Dual 번역문 우선 | `dual_translate_first` | 고급 | A | BR |
 | Dual 페이지 교차 | `use_alternating_pages_dual` | 고급 | A | BR |
-| 워터마크 모드 | `watermark_output_mode` | 설정-번역 기본값 / 고급 | A | BR |
+| 워터마크 모드 | `watermark_output_mode` | – | X (F-03, BabelDOC 0.7.1에서 deprecated) | UI 비노출 (Phase 0 F-03 실증) |
 | 사용자 시스템 프롬프트 | `custom_system_prompt` | 고급 | A | BR |
 | (숨김) 사용자 프롬프트 | `prompt`(visible=False) | – | X | 원본에서 비노출 |
 | 최소 텍스트 길이 | `min_text_length` | 고급 | A | BR |

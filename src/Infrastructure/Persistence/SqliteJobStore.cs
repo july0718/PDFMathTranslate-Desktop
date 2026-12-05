@@ -177,6 +177,27 @@ public sealed class SqliteJobStore : IJobStore
                 }
             }
 
+            // Persist attached glossary paths into job_glossaries
+            IReadOnlyList<string> glossaryPaths = ExtractGlossaryPaths(optionsJson);
+            if (glossaryPaths.Count > 0)
+            {
+                await using var delG = conn.CreateCommand();
+                delG.Transaction = tx;
+                delG.CommandText = "DELETE FROM job_glossaries WHERE job_id = $id;";
+                delG.Parameters.AddWithValue("$id", job.Id);
+                await delG.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+                foreach (string gp in glossaryPaths)
+                {
+                    await using var insG = conn.CreateCommand();
+                    insG.Transaction = tx;
+                    insG.CommandText = "INSERT INTO job_glossaries (job_id, glossary_path) VALUES ($id, $gp);";
+                    insG.Parameters.AddWithValue("$id", job.Id);
+                    insG.Parameters.AddWithValue("$gp", gp);
+                    await insG.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+            }
+
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -269,6 +290,53 @@ public sealed class SqliteJobStore : IJobStore
         {
             _gate.Release();
         }
+    }
+
+    public async Task<IReadOnlyList<string>> ListJobGlossariesAsync(string jobId, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var list = new List<string>();
+            await using var conn = new SqliteConnection(_connectionString);
+            await conn.OpenAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT glossary_path FROM job_glossaries WHERE job_id = $id;";
+            cmd.Parameters.AddWithValue("$id", jobId);
+            await using SqliteDataReader r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                list.Add(r.GetString(0));
+            }
+            return list;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static IReadOnlyList<string> ExtractGlossaryPaths(string? optionsJson)
+    {
+        if (string.IsNullOrWhiteSpace(optionsJson) || optionsJson == "{}") return Array.Empty<string>();
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(optionsJson);
+            JsonElement optsEl = doc.RootElement.TryGetProperty("Options", out JsonElement wrapped)
+                ? wrapped
+                : doc.RootElement;
+            if (optsEl.ValueKind == JsonValueKind.Object &&
+                optsEl.TryGetProperty("GlossaryPaths", out JsonElement arr) &&
+                arr.ValueKind == JsonValueKind.Array)
+            {
+                return arr.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
+                    .Select(e => e.GetString()!)
+                    .ToList();
+            }
+        }
+        catch { }
+        return Array.Empty<string>();
     }
 
     public async Task DeleteAsync(string jobId, CancellationToken ct)

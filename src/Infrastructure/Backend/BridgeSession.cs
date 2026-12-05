@@ -356,7 +356,9 @@ public sealed class BridgeSession : ITranslationSession
                 : new
                 {
                     engineType = _request.TermProvider.EngineType,
-                    fields = _request.TermProvider.Fields
+                    fields = _request.TermProvider.Fields,
+                    qpsOverride = _request.TermProvider.QpsOverride,
+                    poolMaxWorkersOverride = _request.TermProvider.PoolMaxWorkersOverride
                 },
             secrets = _request.Secrets ?? new Dictionary<string, string>(),
             redact = redactList
