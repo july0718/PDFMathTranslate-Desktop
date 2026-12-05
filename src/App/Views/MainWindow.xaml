@@ -40,7 +40,7 @@
                                        TargetPageType="{x:Type views:HistoryPage}"
                                        Icon="{ui:SymbolIcon History24}" />
                 <ui:NavigationViewItem Content="PDF 뷰어"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:ViewerPage}"
                                        Icon="{ui:SymbolIcon DocumentPdf24}" />
                 <ui:NavigationViewItem Content="용어집"
                                        TargetPageType="{x:Type views:PlaceholderPage}"

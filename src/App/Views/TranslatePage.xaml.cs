@@ -87,4 +87,16 @@ public partial class TranslatePage : Page
         Directory.CreateDirectory(_viewModel.OutputFolder);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_viewModel.OutputFolder}\"") { UseShellExecute = true });
     }
+
+    private void OnOpenInViewerClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is not MainWindow main) return;
+        var pdfs = _viewModel.LastOutputPaths.Where(p => p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && File.Exists(p)).ToList();
+        if (pdfs.Count == 0) return;
+
+        string? mono = pdfs.FirstOrDefault(p => Path.GetFileName(p).Contains("mono", StringComparison.OrdinalIgnoreCase)) ?? pdfs[0];
+        string? dual = pdfs.FirstOrDefault(p => Path.GetFileName(p).Contains("dual", StringComparison.OrdinalIgnoreCase));
+        if (string.Equals(mono, dual, StringComparison.OrdinalIgnoreCase)) dual = null;
+        main.NavigateToViewer(sourcePath: null, monoPath: mono, dualPath: dual);
+    }
 }

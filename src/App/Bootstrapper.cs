@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PDFMathTranslate.App.Controls;
 using PDFMathTranslate.App.Services;
 using PDFMathTranslate.App.ViewModels;
 using PDFMathTranslate.App.Views;
@@ -17,6 +18,7 @@ using PDFMathTranslate.Infrastructure.Files;
 using PDFMathTranslate.Infrastructure.Lifecycle;
 using PDFMathTranslate.Infrastructure.Logging;
 using PDFMathTranslate.Infrastructure.Persistence;
+using PDFMathTranslate.Infrastructure.Viewer;
 using Wpf.Ui.Abstractions;
 
 namespace PDFMathTranslate.App;
@@ -184,11 +186,15 @@ public sealed class Bootstrapper : IAsyncDisposable
             sp.GetRequiredService<IUiRefreshTimer>(),
             jobsWorkRoot));
         builder.Services.AddSingleton<HistoryViewModel>();
+        builder.Services.AddSingleton<DocumentTokenRegistry>();
+        builder.Services.AddSingleton(_ => new SharedViewerEnvironmentProvider(userDataRoot));
+        builder.Services.AddSingleton<ViewerViewModel>();
 
         builder.Services.AddSingleton<INavigationViewPageProvider, DiNavigationViewPageProvider>();
         builder.Services.AddSingleton<TranslatePage>();
         builder.Services.AddSingleton<QueuePage>();
         builder.Services.AddSingleton<HistoryPage>();
+        builder.Services.AddSingleton<ViewerPage>();
         builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 
@@ -226,6 +232,13 @@ public sealed class Bootstrapper : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        try
+        {
+            var tokenReg = _host.Services.GetService<DocumentTokenRegistry>();
+            tokenReg?.Dispose();
+        }
+        catch { }
+
         try
         {
             var coordinator = _host.Services.GetService<JobCoordinator>();

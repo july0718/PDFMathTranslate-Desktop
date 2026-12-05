@@ -3,6 +3,9 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       Title="번역 기록">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -42,6 +45,12 @@
                                 <TextBlock Text="{Binding ErrorSummary}" FontSize="12" Foreground="Firebrick" />
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Content="뷰어에서 열기"
+                                           Margin="0,0,6,0"
+                                           Appearance="Primary"
+                                           Visibility="{Binding CanOpenInViewer, Converter={StaticResource BoolToVis}}"
+                                           Click="OnOpenInViewerClick"
+                                           Tag="{Binding}" />
                                 <ui:Button Content="폴더 열기"
                                            Margin="0,0,6,0"
                                            Appearance="Secondary"

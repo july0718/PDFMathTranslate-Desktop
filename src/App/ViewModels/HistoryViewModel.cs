@@ -16,7 +16,13 @@ public sealed record HistoryItemViewModel(
     string ProviderDisplayName,
     string OutputFolder,
     string FinishedAtDisplay,
-    string? ErrorSummary);
+    string? ErrorSummary,
+    string? MonoOutputPath,
+    string? DualOutputPath)
+{
+    public bool CanOpenInViewer => State == JobState.Completed &&
+        (!string.IsNullOrEmpty(MonoOutputPath) || !string.IsNullOrEmpty(DualOutputPath));
+}
 
 public sealed partial class HistoryViewModel : ObservableObject
 {
@@ -39,6 +45,12 @@ public sealed partial class HistoryViewModel : ObservableObject
         Items.Clear();
         foreach (TranslationJobSnapshot r in records)
         {
+            var pdfs = r.Result?.FinalPaths?.Where(p => p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).ToList();
+            string? mono = pdfs?.FirstOrDefault(p => Path.GetFileName(p).Contains("mono", StringComparison.OrdinalIgnoreCase))
+                ?? pdfs?.FirstOrDefault();
+            string? dual = pdfs?.FirstOrDefault(p => Path.GetFileName(p).Contains("dual", StringComparison.OrdinalIgnoreCase));
+            if (string.Equals(mono, dual, StringComparison.OrdinalIgnoreCase)) dual = null;
+
             Items.Add(new HistoryItemViewModel(
                 JobId: r.Id,
                 FileName: Path.GetFileName(r.InputPath),
@@ -48,7 +60,9 @@ public sealed partial class HistoryViewModel : ObservableObject
                 ProviderDisplayName: r.ProviderDisplayName,
                 OutputFolder: r.OutputFolder,
                 FinishedAtDisplay: (r.FinishedAt ?? r.EnqueuedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-                ErrorSummary: r.Error?.Detail));
+                ErrorSummary: r.Error?.Detail,
+                MonoOutputPath: mono,
+                DualOutputPath: dual));
         }
     }
 

@@ -25,4 +25,13 @@ public partial class HistoryPage : Page
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
         }
     }
+
+    private void OnOpenInViewerClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is HistoryItemViewModel item &&
+            Window.GetWindow(this) is MainWindow main)
+        {
+            main.NavigateToViewer(item.InputPath, item.MonoOutputPath, item.DualOutputPath);
+        }
+    }
 }
