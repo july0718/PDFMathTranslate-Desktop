@@ -16,6 +16,17 @@
 - **Copyright:** Copyright (C) Microsoft Corporation. All rights reserved.
 - **License:** BSD-3-Clause (see `WebView2-LICENSE.txt` included alongside the binaries and [Microsoft.Web.WebView2 on NuGet](https://www.nuget.org/packages/Microsoft.Web.WebView2)).
 
+### PDF.js (`pdfjs-dist` official release)
+- **Version:** `6.5.438` (`pdfjs-6.5.438-dist.zip`, SHA-256 `fcbe9ba21d9911843e3502adc178a7f549a524a4055f887bedc942e5490c6ba1`)
+- **Repository:** https://github.com/mozilla/pdf.js
+- **Files included in release package:** `web\pdfviewer\` (`build/pdf.mjs`, `build/pdf.worker.mjs`, `build/pdf.renderer.mjs`, `web/viewer.html`, `web/viewer.mjs`, `web/viewer.css`, `web/cmaps/`, `web/standard_fonts/`, `web/locale/`, `web/images/`, `web/iccs/`, `web/wasm/`, and `LICENSE`)
+- **Copyright:** Copyright 2012 Mozilla Foundation
+- **License:** Apache License, Version 2.0 (see `web\pdfviewer\LICENSE` bundled with the package).
+- **Subcomponent Notices (bundled inside `web\pdfviewer\`):**
+  - **Adobe CMap resources:** Copyright 1990-2015 Adobe Systems Incorporated — Apache License, Version 2.0 / BSD-3-Clause (https://github.com/adobe-type-tools/cmap-resources)
+  - **OpenJPEG (`openjpeg.wasm`), JBIG2 (`jbig2.wasm`), QCMS (`qcms_bg.wasm`), ICC profile (`CGATS001Compat-v2-micro.icc`):** see `web\pdfviewer\web\wasm\LICENSE_*` and `web\pdfviewer\web\iccs\LICENSE` included in the package.
+- **Modifications:** Minimal 2-point modification to `web/viewer.html` applied at build time by `scripts/Restore-PdfJs.ps1` (tightening CSP `connect-src` to same-origin `https://pmt-viewer.local` and adding `<script src="pmt-bridge.js" type="module"></script>`). Source maps, debugger, scripting sandbox (`pdf.sandbox.mjs`, `quickjs-eval.*`), and sample PDF are excluded.
+
 ---
 
 ## 2. Upstream Engine Downloaded During Installation (Not Bundled in Source or Standard Release ZIP)

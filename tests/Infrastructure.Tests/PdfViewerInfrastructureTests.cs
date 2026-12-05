@@ -76,7 +76,7 @@ public sealed class PdfViewerInfrastructureTests
     [Theory]
     [InlineData("https://pmt-viewer.local/web/viewer.html", ViewerNavigationDecision.Allow)]
     [InlineData("https://pmt-viewer.local/web/viewer.html?mode=compare", ViewerNavigationDecision.Allow)]
-    [InlineData("https://pmt-viewer.local/doc/0123456789abcdef0123456789abcdef", ViewerNavigationDecision.Allow)]
+    [InlineData("https://pmt-doc.local/0123456789abcdef0123456789abcdef", ViewerNavigationDecision.Allow)]
     [InlineData("about:blank", ViewerNavigationDecision.Allow)]
     [InlineData("blob:https://pmt-viewer.local/abc-123", ViewerNavigationDecision.Allow)]
     [InlineData("file:///C:/Windows/System32/cmd.exe", ViewerNavigationDecision.Block)]

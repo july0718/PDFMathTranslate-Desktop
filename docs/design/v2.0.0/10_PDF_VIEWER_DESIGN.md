@@ -27,10 +27,10 @@ ViewerPage (WPF)
  └─ PdfViewerHost(right) ── WebView2 ─┤ 동일 CoreWebView2Environment(userdata\WebView2Viewer 프로필)
                                       │
    가상 호스트 매핑:
-     https://pmt-viewer.local/            → <appDir>\web\pdfviewer\   (읽기 전용, 번들)
-     https://pmt-viewer.local/doc/<token> → 문서별 128비트 무작위 토큰 매핑(동일 origin, WebResourceRequested로 **단일 파일 1개만** 스트리밍 응답; 부모 폴더 노출 금지)
+     https://pmt-viewer.local/      → <appDir>\web\pdfviewer\   (읽기 전용, 번들)
+     https://pmt-doc.local/<token>  → 문서별 128비트 무작위 토큰 매핑(WebResourceRequested로 **단일 파일 1개만** 스트리밍 응답 + CORS 허용 헤더; 부모 폴더 노출 금지)
 ```
-- 문서 전달(Option (a) 동일 origin 채택 근거): 정식 PDF.js 6.5.438 `viewer.mjs`의 `validateFileURL`은 `?file=`의 origin이 뷰어와 다르면 차단한다. 문서 URL을 동일 origin(`https://pmt-viewer.local/doc/<token>`)으로 제공하고 `WebResourceRequested` 핸들러가 `/doc/<token>` 경로만 가로채 토큰→절대경로 맵을 조회해 `FileStream`(`FileShare.ReadWrite|Delete`)으로 응답함으로써, `viewer.mjs` 패치와 CORS 예외 없이 보안 경계를 유지한다(HTTP `Range` 요청 `206 Partial Content` 지원 → PDF.js 범위 로딩으로 대용량 파일 전체를 메모리에 올리지 않음). 토큰은 뷰 수명 동안 유효(복수 Range 요청 허용)하며 뷰 닫힘·문서 교체 시 즉시 폐기(폐기 후 `404`).
+- 문서 전달(Option (b) 채택 근거): WebView2의 `SetVirtualHostNameToFolderMapping`은 해당 가상 호스트(`pmt-viewer.local`)의 요청을 `WebResourceRequested`보다 먼저 가로채 파일이 없으면 404를 반환한다. 따라서 정적 뷰어 자산은 `https://pmt-viewer.local/`에 두고, 문서 스트림은 별도 호스트 `https://pmt-doc.local/<token>`으로 `WebResourceRequested`가 직접 응답한다. `?file=` 쿼리 파라미터(정식 `viewer.mjs`의 `validateFileURL` 동일 origin 검사)를 쓰지 않고 `pmt-bridge.js`에서 `PDFViewerApplication.open({ url, rangeChunkSize: 65536 })`로 열며, `pmt-doc.local` 응답에 `Access-Control-Allow-Origin: https://pmt-viewer.local`, `Access-Control-Allow-Headers: Range`, `Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length` 및 `OPTIONS` 204 preflight 응답을 부여한다. 토큰은 뷰 수명 동안 유효(복수 Range `206` 요청 허용)하며 뷰 닫힘·문서 교체 시 즉시 폐기(폐기 후 `404`).
 - C# ↔ JS 메시지(`postMessage` JSON): `open{url}`, `goToPage{n}`, `setScale{value|"page-width"}`, `find{query, next}`, 이벤트 `loaded{pageCount}`, `pageChanged{n}`, `scaleChanged{v}`, `error{code}`.
 - 동기 스크롤: 한쪽 `pageChanged` → 다른 쪽 `goToPage`(재귀 방지 플래그, 100ms 디바운스). 페이지 수가 다르면 비활성.
 
@@ -46,8 +46,8 @@ ViewerPage (WPF)
 
 ## 4. 보안 정책
 - WebView2 설정: `AreDevToolsEnabled=false`(릴리스), `AreDefaultContextMenusEnabled=false`, `IsWebMessageEnabled=true`, `AreHostObjectsAllowed=false`, `IsGeneralAutofillEnabled=false`, `IsPasswordAutosaveEnabled=false`.
-- 네비게이션 허용 목록: `https://pmt-viewer.local/*`만. 그 외 `NavigationStarting` 취소, PDF 내 링크(http/https)는 사용자 클릭 시 확인 대화상자 후 기본 브라우저로. `file://`, `javascript:` 등 차단. `NewWindowRequested` 항상 처리(새 창 금지).
-- CSP(viewer.html 메타): 정식 `viewer.html`의 CSP를 강화하여 `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' https://pmt-viewer.local blob: data:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';` 적용.
+- 네비게이션 허용 목록: `https://pmt-viewer.local/*`, `https://pmt-doc.local/*`만. 그 외 `NavigationStarting` 취소, PDF 내 링크(http/https)는 사용자 클릭 시 확인 대화상자 후 기본 브라우저로. `file://`, `javascript:` 등 차단. `NewWindowRequested` 항상 처리(새 창 금지).
+- CSP(viewer.html 메타): 정식 `viewer.html`의 CSP를 강화하여 `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' https://pmt-viewer.local https://pmt-doc.local blob: data:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';` 적용.
 - PDF.js 6.5.438 설정: `enableScripting=false`, `disableAutoFetch=true`, `disableStream=false`, `sidebarViewOnLoad=0`, `defaultUrl=""`, `maxCanvasPixels`(16,777,216 / 비교 모드 8,388,608), `open({ url, rangeChunkSize: 65536 })`. (`isEvalSupported`는 PDF.js 6.5.438에 존재하지 않으며 CSP에서 `unsafe-eval` 미허용으로 원천 차단).
 - 레거시 WebUI용 WebView2 환경과 **사용자 데이터 폴더를 분리**(`root\WebView2` 기존 유지 / 뷰어는 `userdata\WebView2Viewer`).
 

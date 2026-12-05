@@ -24,7 +24,7 @@ public sealed record ByteRangeResult(
 /// </summary>
 public sealed class DocumentTokenRegistry : IDisposable
 {
-    public const string DocumentUrlPrefix = "https://pmt-viewer.local/doc/";
+    public const string DocumentUrlPrefix = "https://pmt-doc.local/";
 
     private readonly ConcurrentDictionary<string, string> _tokens = new(StringComparer.Ordinal);
 

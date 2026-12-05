@@ -103,8 +103,12 @@ try {
     $archive.Dispose()
 }
 
-# Copy our bridge script
+# Copy our bridge script and favicon (prevents 404 console error on /favicon.ico)
 Copy-Item -LiteralPath $bridgeSrc -Destination (Join-Path $TargetDir 'web\pmt-bridge.js') -Force
+$icoSrc = Join-Path $repoRoot 'assets\desktop.ico'
+if ([IO.File]::Exists($icoSrc)) {
+    Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $TargetDir 'favicon.ico') -Force
+}
 
 # Minimal 2-point patch to official web/viewer.html:
 # Patch 1: Tighten CSP connect-src to same-origin https://pmt-viewer.local (no wildcard *) + object-src/frame-src 'none'
@@ -113,7 +117,7 @@ $viewerHtmlPath = Join-Path $TargetDir 'web\viewer.html'
 $html = [IO.File]::ReadAllText($viewerHtmlPath, [Text.UTF8Encoding]::new($false))
 
 $oldCspToken = 'connect-src * blob: data:;'
-$newCspToken = "connect-src 'self' https://pmt-viewer.local blob: data:; object-src 'none'; frame-src 'none';"
+$newCspToken = "connect-src 'self' https://pmt-viewer.local https://pmt-doc.local blob: data:; object-src 'none'; frame-src 'none';"
 if (-not $html.Contains($oldCspToken)) {
     throw "Expected CSP connect-src directive not found in web/viewer.html."
 }

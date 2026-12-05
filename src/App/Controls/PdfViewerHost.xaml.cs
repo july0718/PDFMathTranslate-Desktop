@@ -232,10 +232,26 @@ public partial class PdfViewerHost : UserControl, IDisposable
     {
         if (_tokenRegistry is null || WebView.CoreWebView2 is null) return;
 
+        string corsBase = string.Join("\r\n", new[]
+        {
+            $"Access-Control-Allow-Origin: {WebViewSecurityPolicy.ViewerOrigin}",
+            "Access-Control-Allow-Methods: GET, HEAD, OPTIONS",
+            "Access-Control-Allow-Headers: Range",
+            "Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length",
+            "Cache-Control: no-store"
+        });
+
+        if (string.Equals(e.Request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        {
+            e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
+                Stream.Null, 204, "No Content", corsBase);
+            return;
+        }
+
         if (!_tokenRegistry.TryResolveFromUri(e.Request.Uri, out string filePath) || !File.Exists(filePath))
         {
             e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
-                Stream.Null, 404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store");
+                Stream.Null, 404, "Not Found", $"Content-Type: text/plain\r\n{corsBase}");
             return;
         }
 
@@ -247,7 +263,7 @@ public partial class PdfViewerHost : UserControl, IDisposable
         {
             e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
                 Stream.Null, 416, "Range Not Satisfiable",
-                $"Content-Range: {range.ContentRangeHeader}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store");
+                $"Content-Range: {range.ContentRangeHeader}\r\nAccept-Ranges: bytes\r\n{corsBase}");
             return;
         }
 
@@ -260,7 +276,7 @@ public partial class PdfViewerHost : UserControl, IDisposable
                 "Accept-Ranges: bytes",
                 $"Content-Length: {range.Length}",
                 $"Content-Range: {range.ContentRangeHeader}",
-                "Cache-Control: no-store"
+                corsBase
             });
             e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(slice, 206, "Partial Content", headers);
         }
@@ -271,7 +287,7 @@ public partial class PdfViewerHost : UserControl, IDisposable
                 "Content-Type: application/pdf",
                 "Accept-Ranges: bytes",
                 $"Content-Length: {range.Length}",
-                "Cache-Control: no-store"
+                corsBase
             });
             e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(slice, 200, "OK", headers);
         }

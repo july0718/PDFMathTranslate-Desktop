@@ -15,6 +15,8 @@ public static class WebViewSecurityPolicy
 {
     public const string ViewerHost = "pmt-viewer.local";
     public const string ViewerOrigin = "https://pmt-viewer.local";
+    public const string DocumentHost = "pmt-doc.local";
+    public const string DocumentOrigin = "https://pmt-doc.local";
 
     public static ViewerNavigationDecision EvaluateNavigation(string? rawUri)
     {
@@ -49,9 +51,10 @@ public static class WebViewSecurityPolicy
             return ViewerNavigationDecision.Block;
         }
 
-        // Allow strictly https://pmt-viewer.local/*
+        // Allow strictly https://pmt-viewer.local/* and https://pmt-doc.local/*
         if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
-            uri.Host.Equals(ViewerHost, StringComparison.OrdinalIgnoreCase) &&
+            (uri.Host.Equals(ViewerHost, StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals(DocumentHost, StringComparison.OrdinalIgnoreCase)) &&
             uri.IsDefaultPort)
         {
             return ViewerNavigationDecision.Allow;
