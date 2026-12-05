@@ -1,0 +1,648 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using PDFMathTranslate.Core.Abstractions;
+using PDFMathTranslate.Core.Domain;
+
+namespace PDFMathTranslate.Core.Services;
+
+public sealed record EnqueueJobCommand(
+    string InputPath,
+    long? InputSize,
+    DateTimeOffset? InputModifiedUtc,
+    int? InputPageCount,
+    string OutputFolder,
+    TranslationOptions Options,
+    TranslationProviderConfig Provider,
+    string ProviderDisplayName,
+    int Priority = 0,
+    string? ParentId = null);
+
+public delegate IReadOnlyList<string> FinalizeOutputsDelegate(
+    TranslationResult result,
+    string outputFolder,
+    OutputConflictPolicy conflictPolicy);
+
+/// <summary>
+/// Coordinates translation job scheduling, concurrency limiting (default 1, max 2),
+/// state transitions via JobStateMachine, cancellation, retry, persistence, and job logging.
+/// </summary>
+public sealed class JobCoordinator : IAsyncDisposable
+{
+    private sealed class ManagedJob
+    {
+        public required TranslationJobSnapshot Snapshot;
+        public required TranslationOptions Options;
+        public required TranslationProviderConfig Provider;
+        public required string OptionsJson;
+        public ProgressEstimator? Estimator;
+        public string EtaDisplay = "계산 중";
+        public bool CompletedBeforeCancel;
+        public ITranslationSession? ActiveSession;
+        public DateTimeOffset LastProgressPersistUtc;
+    }
+
+    private readonly IJobStore _jobStore;
+    private readonly ISecretStore _secretStore;
+    private readonly ITranslationBackend? _backend;
+    private readonly IClock _clock;
+    private readonly IJobEventLog _eventLog;
+    private readonly FinalizeOutputsDelegate _finalizeOutputs;
+    private readonly string _jobsWorkRoot;
+    private readonly Action<IReadOnlyList<TranslationJobSnapshot>>? _activityCallback;
+
+    private readonly object _stateGate = new();
+    private readonly Dictionary<string, ManagedJob> _jobs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _runningTasks = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _dispatchSignal = new(0, int.MaxValue);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _schedulerTask;
+
+    private int _maxConcurrentJobs;
+    private volatile bool _isPaused;
+    private int _activeCount;
+    private bool _disposed;
+
+    public bool IsPaused => _isPaused;
+    public int MaxConcurrentJobs
+    {
+        get => _maxConcurrentJobs;
+        set => _maxConcurrentJobs = Math.Clamp(value, 1, 2);
+    }
+
+    public event Action<TranslationJobSnapshot>? JobChanged;
+
+    public JobCoordinator(
+        IJobStore jobStore,
+        ISecretStore secretStore,
+        ITranslationBackend? backend,
+        IClock clock,
+        IJobEventLog eventLog,
+        FinalizeOutputsDelegate finalizeOutputs,
+        string jobsWorkRoot,
+        int maxConcurrentJobs = 1,
+        Action<IReadOnlyList<TranslationJobSnapshot>>? activityCallback = null,
+        bool startPaused = false)
+    {
+        _jobStore = jobStore;
+        _secretStore = secretStore;
+        _backend = backend;
+        _clock = clock;
+        _eventLog = eventLog;
+        _finalizeOutputs = finalizeOutputs;
+        _jobsWorkRoot = jobsWorkRoot;
+        _maxConcurrentJobs = Math.Clamp(maxConcurrentJobs, 1, 2);
+        _activityCallback = activityCallback;
+        _isPaused = startPaused;
+
+        _schedulerTask = Task.Run(SchedulerLoopAsync);
+    }
+
+    public IReadOnlyList<TranslationJobSnapshot> GetSnapshots()
+    {
+        lock (_stateGate)
+        {
+            return _jobs.Values
+                .Select(j => j.Snapshot)
+                .OrderByDescending(s => JobStateMachine.IsActiveState(s.State))
+                .ThenByDescending(s => s.State == JobState.Queued)
+                .ThenByDescending(s => s.Priority)
+                .ThenBy(s => s.EnqueuedAt)
+                .ToList();
+        }
+    }
+
+    public string GetEtaDisplay(string jobId)
+    {
+        lock (_stateGate)
+        {
+            return _jobs.TryGetValue(jobId, out ManagedJob? j) ? j.EtaDisplay : "계산 중";
+        }
+    }
+
+    public void LoadRecoveredJobs(IEnumerable<TranslationJobSnapshot> recovered, bool pauseQueueIfQueuedPresent)
+    {
+        bool hasQueued = false;
+        lock (_stateGate)
+        {
+            foreach (TranslationJobSnapshot snap in recovered)
+            {
+                if (snap.State == JobState.Queued) hasQueued = true;
+                _jobs[snap.Id] = new ManagedJob
+                {
+                    Snapshot = snap,
+                    Options = new TranslationOptions(),
+                    Provider = new TranslationProviderConfig(
+                        snap.ProviderProfileId ?? SettingsService.DefaultSiliconFlowProfileId,
+                        snap.ProviderEngineType,
+                        new Dictionary<string, JsonElement>()),
+                    OptionsJson = "{}"
+                };
+            }
+        }
+        if (pauseQueueIfQueuedPresent && hasQueued)
+        {
+            _isPaused = true;
+        }
+    }
+
+    public async Task<TranslationJobSnapshot> EnqueueAsync(EnqueueJobCommand cmd, CancellationToken ct)
+    {
+        string jobId = $"{_clock.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+        string optionsJson = JsonSerializer.Serialize(cmd.Options);
+        var snapshot = new TranslationJobSnapshot(
+            Id: jobId,
+            Attempt: 1,
+            ParentId: cmd.ParentId,
+            State: JobState.Queued,
+            Priority: cmd.Priority,
+            InputPath: cmd.InputPath,
+            InputSize: cmd.InputSize,
+            InputModifiedUtc: cmd.InputModifiedUtc,
+            InputPageCount: cmd.InputPageCount,
+            OutputFolder: cmd.OutputFolder,
+            EngineTag: _backend?.Engine.Tag ?? "none",
+            ProviderProfileId: cmd.Provider.ProfileId,
+            ProviderEngineType: cmd.Provider.EngineType,
+            ProviderDisplayName: cmd.ProviderDisplayName,
+            EnqueuedAt: _clock.UtcNow,
+            StartedAt: null,
+            FinishedAt: null,
+            ProgressOverall: 0.0,
+            ProgressStage: null,
+            Error: null,
+            Result: null);
+
+        var managed = new ManagedJob
+        {
+            Snapshot = snapshot,
+            Options = cmd.Options,
+            Provider = cmd.Provider,
+            OptionsJson = optionsJson
+        };
+
+        await _jobStore.UpsertAsync(snapshot, optionsJson, ct).ConfigureAwait(false);
+        lock (_stateGate)
+        {
+            _jobs[jobId] = managed;
+        }
+
+        _eventLog.LogJobEvent(jobId, Path.Combine(_jobsWorkRoot, jobId), "Information",
+            $"Job enqueued: input={Path.GetFileName(cmd.InputPath)}, provider={cmd.Provider.EngineType}, priority={cmd.Priority}");
+
+        NotifyChanged(snapshot);
+        SignalScheduler();
+        return snapshot;
+    }
+
+    public void PauseQueue()
+    {
+        _isPaused = true;
+    }
+
+    public void ResumeQueue()
+    {
+        _isPaused = false;
+        SignalScheduler();
+    }
+
+    public bool MoveToTop(string jobId)
+    {
+        TranslationJobSnapshot? updated = null;
+        lock (_stateGate)
+        {
+            if (!_jobs.TryGetValue(jobId, out ManagedJob? target) || target.Snapshot.State != JobState.Queued)
+                return false;
+            int maxPrio = _jobs.Values.Where(j => j.Snapshot.State == JobState.Queued).Select(j => j.Snapshot.Priority).DefaultIfEmpty(0).Max();
+            target.Snapshot = target.Snapshot with { Priority = maxPrio + 1 };
+            updated = target.Snapshot;
+        }
+        if (updated is not null)
+        {
+            _ = _jobStore.UpsertAsync(updated, "{}", CancellationToken.None);
+            NotifyChanged(updated);
+            return true;
+        }
+        return false;
+    }
+
+    public async Task<bool> CancelAsync(string jobId, CancellationToken ct)
+    {
+        ITranslationSession? sessionToCancel = null;
+        TranslationJobSnapshot? updated = null;
+        string optionsJson = "{}";
+
+        lock (_stateGate)
+        {
+            if (!_jobs.TryGetValue(jobId, out ManagedJob? job)) return false;
+            if (!JobStateMachine.TryTransition(job.Snapshot.State, JobTrigger.Cancel, out JobState next, out _))
+                return false;
+
+            job.Snapshot = job.Snapshot with
+            {
+                State = next,
+                FinishedAt = next == JobState.Cancelled ? _clock.UtcNow : job.Snapshot.FinishedAt
+            };
+            updated = job.Snapshot;
+            optionsJson = job.OptionsJson;
+            sessionToCancel = job.ActiveSession;
+        }
+
+        if (updated is not null)
+        {
+            await _jobStore.UpsertAsync(updated, optionsJson, ct).ConfigureAwait(false);
+            _eventLog.LogJobEvent(jobId, Path.Combine(_jobsWorkRoot, jobId), "Information",
+                $"Cancel requested: state -> {updated.State}");
+            NotifyChanged(updated);
+            NotifyActivity();
+        }
+
+        if (sessionToCancel is not null)
+        {
+            await sessionToCancel.RequestCancelAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    public async Task<bool> RetryAsync(string jobId, CancellationToken ct)
+    {
+        TranslationJobSnapshot? updated = null;
+        string optionsJson = "{}";
+
+        lock (_stateGate)
+        {
+            if (!_jobs.TryGetValue(jobId, out ManagedJob? job)) return false;
+            if (!JobStateMachine.TryTransition(job.Snapshot.State, JobTrigger.Retry, out JobState next, out _))
+                return false;
+
+            job.CompletedBeforeCancel = false;
+            job.Estimator = null;
+            job.EtaDisplay = "계산 중";
+            job.Snapshot = job.Snapshot with
+            {
+                Attempt = job.Snapshot.Attempt + 1,
+                State = next,
+                StartedAt = null,
+                FinishedAt = null,
+                ProgressOverall = 0.0,
+                ProgressStage = null,
+                Error = null,
+                Result = null
+            };
+            updated = job.Snapshot;
+            optionsJson = job.OptionsJson;
+        }
+
+        if (updated is not null)
+        {
+            await _jobStore.UpsertAsync(updated, optionsJson, ct).ConfigureAwait(false);
+            _eventLog.LogJobEvent(jobId, Path.Combine(_jobsWorkRoot, jobId), "Information",
+                $"Job retried from beginning (attempt={updated.Attempt})");
+            NotifyChanged(updated);
+            SignalScheduler();
+            return true;
+        }
+        return false;
+    }
+
+    public int ClearTerminalFromMemory()
+    {
+        int removed = 0;
+        lock (_stateGate)
+        {
+            var keys = _jobs.Where(kv => JobStateMachine.IsTerminalState(kv.Value.Snapshot.State)).Select(kv => kv.Key).ToList();
+            foreach (string k in keys)
+            {
+                if (_jobs.Remove(k)) removed++;
+            }
+        }
+        return removed;
+    }
+
+    private void SignalScheduler()
+    {
+        if (!_disposed)
+        {
+            try { _dispatchSignal.Release(); } catch { }
+        }
+    }
+
+    private async Task SchedulerLoopAsync()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                await _dispatchSignal.WaitAsync(_cts.Token).ConfigureAwait(false);
+
+                while (!_isPaused && !_cts.IsCancellationRequested)
+                {
+                    ManagedJob? nextJob = TryDequeueNext();
+                    if (nextJob is null) break;
+
+                    string id = nextJob.Snapshot.Id;
+                    Task runTask = Task.Run(() => ExecuteJobAsync(nextJob));
+                    _runningTasks[id] = runTask;
+                    _ = runTask.ContinueWith(_ =>
+                    {
+                        _runningTasks.TryRemove(id, out Task? _);
+                        SignalScheduler();
+                    }, TaskScheduler.Default);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
+    }
+
+    private ManagedJob? TryDequeueNext()
+    {
+        lock (_stateGate)
+        {
+            if (_isPaused || _backend is null || _activeCount >= _maxConcurrentJobs)
+                return null;
+
+            ManagedJob? candidate = _jobs.Values
+                .Where(j => j.Snapshot.State == JobState.Queued)
+                .OrderByDescending(j => j.Snapshot.Priority)
+                .ThenBy(j => j.Snapshot.EnqueuedAt)
+                .FirstOrDefault();
+
+            if (candidate is null) return null;
+            if (!JobStateMachine.TryTransition(candidate.Snapshot.State, JobTrigger.SlotAcquired, out JobState next, out _))
+                return null;
+
+            _activeCount++;
+            candidate.Estimator = new ProgressEstimator(_clock);
+            candidate.EtaDisplay = "계산 중";
+            candidate.Snapshot = candidate.Snapshot with
+            {
+                State = next,
+                StartedAt = _clock.UtcNow,
+                Error = null
+            };
+            return candidate;
+        }
+    }
+
+    private async Task ExecuteJobAsync(ManagedJob job)
+    {
+        string jobId = job.Snapshot.Id;
+        string jobRoot = Path.Combine(_jobsWorkRoot, jobId);
+        string workOut = Path.Combine(jobRoot, "out");
+        Directory.CreateDirectory(workOut);
+
+        try
+        {
+            await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+            NotifyChanged(job.Snapshot);
+            NotifyActivity();
+
+            _eventLog.LogJobEvent(jobId, jobRoot, "Information",
+                $"Job started (attempt={job.Snapshot.Attempt}, input={Path.GetFileName(job.Snapshot.InputPath)}, output={job.Snapshot.OutputFolder})");
+
+            // Resolve secrets in memory only
+            var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (job.Provider.SecretRefs is not null)
+            {
+                foreach (var kv in job.Provider.SecretRefs)
+                {
+                    string? val = await _secretStore.GetAsync(kv.Value, CancellationToken.None).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(val)) secrets[kv.Key] = val;
+                }
+            }
+
+            var req = new TranslationRequest(
+                JobId: jobId,
+                InputPath: job.Snapshot.InputPath,
+                WorkDir: workOut,
+                Options: job.Options,
+                Provider: job.Provider,
+                Secrets: secrets);
+
+            await using ITranslationSession session = await _backend!.StartTranslationAsync(req, CancellationToken.None).ConfigureAwait(false);
+            lock (_stateGate) { job.ActiveSession = session; }
+
+            string? lastLoggedStage = null;
+            TranslationResult? rawResult = null;
+            TranslationError? error = null;
+            bool cancelled = false;
+
+            await foreach (BackendEvent ev in session.ReadEventsAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                switch (ev)
+                {
+                    case ProgressEvent p:
+                        await HandleProgressAsync(job, p.Progress, jobRoot, lastLoggedStage).ConfigureAwait(false);
+                        lastLoggedStage = p.Progress.Stage;
+                        break;
+
+                    case ResultEvent r:
+                        rawResult = r.Result;
+                        break;
+
+                    case CancelledEvent:
+                        cancelled = true;
+                        break;
+
+                    case ErrorEvent e:
+                        error = e.Error;
+                        break;
+                }
+            }
+
+            await session.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            lock (_stateGate) { job.ActiveSession = null; }
+
+            if (rawResult is not null)
+            {
+                bool movedToFinalizing = TransitionState(job, JobTrigger.ResultArrived, out bool completedBeforeCancel);
+                if (movedToFinalizing)
+                {
+                    job.CompletedBeforeCancel = completedBeforeCancel;
+                    await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                    NotifyChanged(job.Snapshot);
+                }
+
+                try
+                {
+                    IReadOnlyList<string> finalPaths = _finalizeOutputs(rawResult, job.Snapshot.OutputFolder, OutputConflictPolicy.Rename);
+                    if (finalPaths.Count == 0)
+                    {
+                        throw new InvalidOperationException("No output files were produced.");
+                    }
+
+                    TranslationResult finalResult = rawResult with { FinalPaths = finalPaths };
+                    TransitionState(job, JobTrigger.FinalizeSucceeded, out _);
+                    lock (_stateGate)
+                    {
+                        job.Snapshot = job.Snapshot with
+                        {
+                            ProgressOverall = 100.0,
+                            ProgressStage = "완료",
+                            FinishedAt = _clock.UtcNow,
+                            Result = finalResult
+                        };
+                    }
+                    await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                    _eventLog.LogJobEvent(jobId, jobRoot, "Information",
+                        $"Job completed (completedBeforeCancel={job.CompletedBeforeCancel}): outputs=[{string.Join(", ", finalPaths)}]");
+                    NotifyChanged(job.Snapshot);
+                }
+                catch (Exception ex)
+                {
+                    TransitionState(job, JobTrigger.FinalizeFailed, out _);
+                    lock (_stateGate)
+                    {
+                        job.Snapshot = job.Snapshot with
+                        {
+                            FinishedAt = _clock.UtcNow,
+                            Error = new TranslationError(ErrorCode.OutputMoveFailed, "Error.OutputMoveFailed", ex.GetType().Name, ex.Message, true)
+                        };
+                    }
+                    await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                    _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Finalizing failed: {ex.Message}");
+                    NotifyChanged(job.Snapshot);
+                }
+            }
+            else if (cancelled || job.Snapshot.State == JobState.CancelRequested)
+            {
+                TransitionState(job, JobTrigger.CancelledConfirmed, out _);
+                lock (_stateGate)
+                {
+                    job.Snapshot = job.Snapshot with { FinishedAt = _clock.UtcNow };
+                }
+                await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                _eventLog.LogJobEvent(jobId, jobRoot, "Information", "Job cancelled.");
+                NotifyChanged(job.Snapshot);
+            }
+            else
+            {
+                TransitionState(job, JobTrigger.ErrorOccurred, out _);
+                TranslationError finalErr = error ?? new TranslationError(ErrorCode.BridgeCrashed, "Error.BridgeCrashed", null, "Bridge exited without result.", true);
+                lock (_stateGate)
+                {
+                    job.Snapshot = job.Snapshot with
+                    {
+                        FinishedAt = _clock.UtcNow,
+                        Error = finalErr
+                    };
+                }
+                await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+                _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Job failed ({finalErr.Code}): {finalErr.Detail}");
+                NotifyChanged(job.Snapshot);
+            }
+        }
+        catch (Exception ex)
+        {
+            TransitionState(job, JobTrigger.ErrorOccurred, out _);
+            lock (_stateGate)
+            {
+                job.ActiveSession = null;
+                job.Snapshot = job.Snapshot with
+                {
+                    FinishedAt = _clock.UtcNow,
+                    Error = new TranslationError(ErrorCode.Unexpected, "Error.Unexpected", ex.GetType().Name, ex.Message, true)
+                };
+            }
+            await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+            _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Unhandled job exception: {ex.Message}");
+            NotifyChanged(job.Snapshot);
+        }
+        finally
+        {
+            lock (_stateGate)
+            {
+                _activeCount = Math.Max(0, _activeCount - 1);
+            }
+            NotifyActivity();
+        }
+    }
+
+    private async Task HandleProgressAsync(ManagedJob job, TranslationProgress progress, string jobRoot, string? lastStage)
+    {
+        bool shouldPersist = false;
+        TranslationJobSnapshot snap;
+
+        lock (_stateGate)
+        {
+            if (job.Snapshot.State == JobState.Starting)
+            {
+                if (JobStateMachine.TryTransition(job.Snapshot.State, JobTrigger.FirstProgress, out JobState running, out _))
+                {
+                    job.Snapshot = job.Snapshot with { State = running };
+                    shouldPersist = true;
+                }
+            }
+
+            ProgressEstimate est = (job.Estimator ??= new ProgressEstimator(_clock)).Update(progress.Overall);
+            job.EtaDisplay = est.EtaDisplay;
+            job.Snapshot = job.Snapshot with
+            {
+                ProgressOverall = est.DisplayOverall,
+                ProgressStage = progress.Stage
+            };
+            snap = job.Snapshot;
+
+            if (!shouldPersist && _clock.UtcNow - job.LastProgressPersistUtc >= TimeSpan.FromSeconds(2))
+            {
+                shouldPersist = true;
+            }
+            if (shouldPersist)
+            {
+                job.LastProgressPersistUtc = _clock.UtcNow;
+            }
+        }
+
+        if (!string.Equals(lastStage, progress.Stage, StringComparison.Ordinal))
+        {
+            _eventLog.LogJobEvent(snap.Id, jobRoot, "Information",
+                $"Stage changed: {progress.Stage} ({snap.ProgressOverall:F1}%)");
+        }
+
+        if (shouldPersist)
+        {
+            await _jobStore.UpsertAsync(snap, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        NotifyChanged(snap);
+    }
+
+    private bool TransitionState(ManagedJob job, JobTrigger trigger, out bool completedBeforeCancel)
+    {
+        lock (_stateGate)
+        {
+            if (JobStateMachine.TryTransition(job.Snapshot.State, trigger, out JobState next, out completedBeforeCancel))
+            {
+                job.Snapshot = job.Snapshot with { State = next };
+                return true;
+            }
+            completedBeforeCancel = false;
+            return false;
+        }
+    }
+
+    private void NotifyChanged(TranslationJobSnapshot snapshot) => JobChanged?.Invoke(snapshot);
+
+    private void NotifyActivity()
+    {
+        if (_activityCallback is null) return;
+        List<TranslationJobSnapshot> active;
+        lock (_stateGate)
+        {
+            active = _jobs.Values.Select(j => j.Snapshot).Where(s => JobStateMachine.IsActiveState(s.State)).ToList();
+        }
+        _activityCallback(active);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cts.Cancel();
+        try { await _schedulerTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); } catch { }
+        _dispatchSignal.Dispose();
+        _cts.Dispose();
+    }
+}
