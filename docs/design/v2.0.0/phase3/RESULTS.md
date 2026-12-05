@@ -41,10 +41,12 @@
 | `rt-test` 배포·기동 검증 | **PASS** | `.devenv\rt-test\app\1.3.0\backend\pmt_bridge\pmt_bridge.py` 번들 확인, 앱 전용 `.NET 10.0.15` 런타임(`.devenv\rt-test\dotnet`)만으로 `MainWindow` + `TranslatePage` 렌더링·종료 코드 0 확인 |
 | `LEG-01~06` | **PASS** | 커밋 1, 2, 3a, 3b 전 커밋에서 전수 통과 |
 
-## 4. `RE-01` (예비) 수동 시연 절차 및 미실행 항목
+## 4. `RE-01` (예비) 수동 시연 결과 및 절차
 
-> **상태**: 자동 단위/통합/실엔진 브리지 검증은 통과했으나, **실제 WPF GUI 클릭을 통한 수동 시연(`RE-01` 예비)**은 사용자 직접 시연 대기 상태(미실행)이며, **원격 GitHub Actions CI 실행**도 push 승인 대기 상태(미실행)다.
-> **참고**: `RE-01`의 **"뷰어 표시"** 항목은 Phase 5(PDF.js 뷰어 구현)에서 검증한다.
+- **결과**: **`RE-01` 예비 PASS (사용자 수동 시연, 2026-12-06)**
+  - 실제 `.devenv\rt-test\app\1.3.0\PDFMathTranslate.App.exe`에서 영문 1페이지 번역 실행 → `mono`/`dual` PDF 및 glossary CSV 생성 확인(약 2분 45초)
+  - `%USERPROFILE%\.config\pdf2zh\config.v3.toml` SHA-256 불변(`abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc`), 잔존 `python`/`pythonw` 0개, 운영 설치본 `%LOCALAPPDATA%\PDFMathTranslate-Desktop\`에 `userdata` 미생성 확인
+  - **참고**: `RE-01`의 **"뷰어 표시"** 항목은 Phase 5(PDF.js 뷰어 구현)에서 검증한다.
 
 ### 수동 시연 절차 (제품 앱에 테스트 전용 숨은 스위치 없음)
 1. **테스트 전 `config.v3.toml` 해시 기록 및 영문 1페이지 샘플 PDF 생성**:
@@ -65,9 +67,9 @@
    & "$dev\rt-test\app\1.3.0\PDFMathTranslate.App.exe"
    ```
 3. **UI 클릭 순서**:
-   - 최초 실행 마법사(`FirstRunWizard`)에서 감지된 엔진 `v2.10.2`, 서비스 `SiliconFlow Free`, 출력 폴더(예: `.devenv\work\re01-out`) 확인 후 **[시작하기]** 클릭
+   - 최초 실행 마법사(`FirstRunWizard`)에서 감지된 엔진 `v2.10.2`, 서비스 `SiliconFlow Free`를 확인하고, **출력 폴더를 반드시 `.devenv\work\re01-out`으로 변경**(실제 `Documents` 폴더에 시연 결과물이 저장되지 않도록 격리)한 뒤 **[시작하기]** 클릭
    - `TranslatePage`에서 **[파일 추가]**(또는 Drag&Drop)로 `.devenv\work\re01-sample-1p.pdf` 추가
-   - 원문 `영어 (en)`, 번역 `한국어 (ko)`, 서비스 `SiliconFlow Free`, 출력 `☑ Mono`, `☑ Dual` 확인(워터마크·`table_model`·일시정지 버튼 미노출 확인)
+   - 원문 `영어 (en)`, 번역 `한국어 (ko)`, 서비스 `SiliconFlow Free`, 출력 `☑ Mono`, `☑ Dual`, 저장 폴더 `.devenv\work\re01-out` 확인(워터마크·`table_model`·일시정지 버튼 미노출 확인)
    - **[번역 시작]** 클릭 → 진행률 카드와 하단 상태 표시줄에 **단계명 + 퍼센트**만 표시되는지 확인("페이지 n" 미표시)
    - 번역 중 콘솔/PowerShell 창이 뜨지 않는지 육안 확인
 4. **완료 후 확인**:
