@@ -16,8 +16,8 @@ try {
     }
     Copy-Item -LiteralPath $installerSrc -Destination $package
     Copy-Item -LiteralPath $manifestSrc -Destination $package
-    foreach ($name in @('PDFMathTranslate-Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')) {
-        [IO.File]::WriteAllText((Join-Path $package $name), 'launcher-bundle-v1.1.0')
+    foreach ($name in @('PDFMathTranslate-Desktop.exe', 'PDFMathTranslate-Updater.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')) {
+        [IO.File]::WriteAllText((Join-Path $package $name), 'launcher-bundle-v1.2.0')
     }
     foreach ($name in @('pdf2zh.exe', '_pystand_static.int', 'offline_assets_test.zip', 'runtime\python313.dll', 'pdf2zh_files\previous.pdf')) {
         [IO.File]::WriteAllText((Join-Path $engine $name), 'release-fixture')
@@ -108,13 +108,30 @@ try {
 
     # Without -Upgrade in NonInteractive mode, refuses to overwrite silently
     Invoke-Setup $v1Root @() $false
-    # With -Upgrade, safely migrates to v1.1.0 layout
+    # With -Upgrade, safely migrates v1.0.0 to v1.2.0 layout
     Invoke-Setup $v1Root @('-Upgrade') $true
-    if ([IO.File]::ReadAllText((Join-Path $v1Root 'PDFMathTranslate-Desktop.exe')) -ne 'launcher-bundle-v1.1.0') { throw 'v1.0.0 exe not upgraded' }
+    if ([IO.File]::ReadAllText((Join-Path $v1Root 'PDFMathTranslate-Desktop.exe')) -ne 'launcher-bundle-v1.2.0') { throw 'v1.0.0 exe not upgraded' }
+    if (-not [IO.File]::Exists((Join-Path $v1Root 'PDFMathTranslate-Updater.exe'))) { throw 'v1.0.0 upgrade missing Updater.exe' }
     if ([IO.File]::ReadAllText((Join-Path $v1Root 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\my-book.dual.pdf')) -ne 'keep-me') { throw 'v1.0.0 user output lost during migration' }
     if ([IO.File]::ReadAllText((Join-Path $v1Root 'logs\old.log')) -ne 'keep-log') { throw 'v1.0.0 logs lost during migration' }
     $migratedReceipt = [IO.File]::ReadAllText((Join-Path $v1Root 'desktop-install.json')) | ConvertFrom-Json
-    if ($migratedReceipt.format -ne 2 -or $migratedReceipt.appVersion -ne '1.1.0') { throw 'v1.0.0 receipt not upgraded to format 2' }
+    if ($migratedReceipt.format -ne 2 -or $migratedReceipt.appVersion -ne '1.2.0') { throw 'v1.0.0 receipt not upgraded to v1.2.0' }
+
+    # 7b. Existing v1.1.0 installation upgrade to v1.2.0 (-Upgrade) preserving versioned engine and user files
+    $v11Root = Join-Path $suite 'legacy-v11'
+    foreach ($d in @("$v11Root\runtime\versions\v2.10.2\pdf2zh", "$v11Root\logs", "$v11Root\WebView2")) { [void][IO.Directory]::CreateDirectory($d) }
+    Copy-Item -Path "$engine\*" -Destination "$v11Root\runtime\versions\v2.10.2\pdf2zh" -Recurse
+    [IO.File]::WriteAllText((Join-Path $v11Root 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v11-doc.dual.pdf'), 'keep-v11')
+    [IO.File]::WriteAllText((Join-Path $v11Root 'runtime\active-engine.json'), '{"format":1,"activeTag":"v2.10.2","babelDocVersion":"v0.7.1","activeExePath":"runtime\\versions\\v2.10.2\\pdf2zh\\pdf2zh.exe"}')
+    [IO.File]::WriteAllText((Join-Path $v11Root 'PDFMathTranslate-Desktop.exe'), 'old-v1.1.0-exe')
+    [IO.File]::WriteAllText((Join-Path $v11Root 'desktop-install.json'), '{"product":"PDFMathTranslate-Desktop","format":2,"appVersion":"1.1.0","activeTag":"v2.10.2","release":"pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64"}')
+
+    Invoke-Setup $v11Root @('-Upgrade') $true
+    if ([IO.File]::ReadAllText((Join-Path $v11Root 'PDFMathTranslate-Desktop.exe')) -ne 'launcher-bundle-v1.2.0') { throw 'v1.1.0 exe not upgraded' }
+    if (-not [IO.File]::Exists((Join-Path $v11Root 'PDFMathTranslate-Updater.exe'))) { throw 'v1.1.0 upgrade missing Updater.exe' }
+    if ([IO.File]::ReadAllText((Join-Path $v11Root 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v11-doc.dual.pdf')) -ne 'keep-v11') { throw 'v1.1.0 user output lost' }
+    $v11Receipt = [IO.File]::ReadAllText((Join-Path $v11Root 'desktop-install.json')) | ConvertFrom-Json
+    if ($v11Receipt.appVersion -ne '1.2.0' -or $v11Receipt.previousAppVersion -ne '1.1.0') { throw 'v1.1.0 receipt not upgraded properly' }
 
     # 8. Auto-download, Latest/Specific version selection, SHA-256 verification & failure handling via local mock HTTP API
     $port = 39642

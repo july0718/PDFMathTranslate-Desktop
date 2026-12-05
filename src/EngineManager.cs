@@ -99,7 +99,7 @@ public sealed class UpdateCheckResult
 
 public sealed class EngineManager
 {
-    public const string DefaultAppVersion = "1.1.0";
+    public const string DefaultAppVersion = "1.2.0";
     public const string DefaultDesktopRepo = "july0718/PDFMathTranslate-Desktop";
     public const string DefaultEngineRepo = "PDFMathTranslate-next/PDFMathTranslate-next";
     public const string DefaultStableTag = "v2.10.2";
@@ -746,6 +746,23 @@ public sealed class EngineManager
         if (string.IsNullOrWhiteSpace(target.Sha256))
             throw new InvalidOperationException("공식 SHA-256 무결성 해시가 제공되지 않아 자동 설치를 중단합니다.");
 
+        using (var updateLock = UpdateLock.TryAcquire(rootDir, 0))
+        {
+            if (updateLock == null)
+                throw new InvalidOperationException("다른 앱 또는 번역 엔진 업데이트 작업이 이미 진행 중입니다.");
+            InstallOrUpdateEngineCore(target, stopActiveBackend, startActiveBackend, status, progress, cancel);
+        }
+    }
+
+    private void InstallOrUpdateEngineCore(
+        EngineReleaseInfo target,
+        Action stopActiveBackend,
+        Action startActiveBackend,
+        Action<string> status,
+        Action<int> progress,
+        CancellationToken cancel)
+    {
+
         string safeTag = SanitizeTag(target.Tag);
         Directory.CreateDirectory(updatesDir);
         Directory.CreateDirectory(versionsDir);
@@ -832,6 +849,16 @@ public sealed class EngineManager
     }
 
     public void RollbackToPrevious(Action stopActiveBackend, Action startActiveBackend, Action<string> status)
+    {
+        using (var updateLock = UpdateLock.TryAcquire(rootDir, 0))
+        {
+            if (updateLock == null)
+                throw new InvalidOperationException("다른 앱 또는 번역 엔진 업데이트 작업이 이미 진행 중입니다.");
+            RollbackToPreviousCore(stopActiveBackend, startActiveBackend, status);
+        }
+    }
+
+    private void RollbackToPreviousCore(Action stopActiveBackend, Action startActiveBackend, Action<string> status)
     {
         var current = GetInstalledEngine();
         if (string.IsNullOrEmpty(current.PreviousTag) || string.IsNullOrEmpty(current.PreviousExePath) || !File.Exists(current.PreviousExePath))

@@ -2,6 +2,21 @@
 
 All notable changes to **PDFMathTranslate Desktop** will be documented in this file.
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- **Desktop App Self-Update (`src/AppUpdateManager.cs`, `src/AppUpdateDialog.cs`, `src/Updater.cs`, `src/UpdateCoordinator.cs`):**
+  - Independent `PDFMathTranslate-Updater.exe` helper compiled alongside `PDFMathTranslate-Desktop.exe` with synchronized `AssemblyVersion` / `AssemblyFileVersion` from `VERSION`.
+  - Automatic 24-hour cached background check and manual check against `july0718/PDFMathTranslate-Desktop` GitHub Releases (excluding Draft, Pre-release, and `Source code` archives; supporting both GitHub Asset SHA-256 Digest and `.sha256` companion files).
+  - Dedicated Desktop App Update GUI showing current/latest version, release date, download size, Release Notes, progress bar, integrity status, cancellation, update log viewer, and manual rollback.
+  - Safe update pipeline: mandatory SHA-256 check, disk-space check, ZIP path-traversal / reparse-point / 100 MB cap enforcement, EXE `FileVersion` check, temporary copy execution of `PDFMathTranslate-Updater.exe` (supporting updater self-replacement), explicit app-file-only backup & replacement, `--verify-update` startup handshake, automatic rollback on failure, and interrupted-transaction recovery on startup.
+  - Cross-process `UpdateLock` mutex preventing concurrent App updates, Engine updates, and duplicate updaters.
+  - Dedicated `ExitForAppUpdate` clean shutdown path (bypasses close-to-tray and stops owned backend cleanly).
+- **Installer & CI Upgrades:**
+  - `installer/Install.ps1` now installs/upgrades `PDFMathTranslate-Updater.exe` and supports safe `v1.0.0 → v1.2.0` and `v1.1.0 → v1.2.0` upgrades preserving engines, user outputs, logs, WebView2 profile, and `config.v3.toml`.
+  - Added `tests/AppUpdateTests.cs` & `tests/Run-AppUpdateTests.ps1` (mock `v1.2.0 → v1.2.1` self-update, handshake, automatic & manual rollback, crash recovery, concurrency lock) and version consistency / ZIP audit steps to `.github/workflows/release.yml`.
+  - Added [docs/APP_UPDATES.md](docs/APP_UPDATES.md).
+
 ## [1.1.0] - 2026-12-06
 
 ### Added

@@ -22,9 +22,16 @@ internal static class DesktopApp
     private static extern bool AllowSetForegroundWindow(int pid);
 
     [STAThread]
-    internal static void Main()
+    internal static void Main(string[] args)
     {
         SetProcessDPIAware();
+        string verifyHandshake = null;
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length - 1; i++)
+                if (string.Equals(args[i], "--verify-update", StringComparison.OrdinalIgnoreCase))
+                    verifyHandshake = args[i + 1];
+        }
         string name = @"Local\PDFMathTranslateDesktop-v1-" + WindowsIdentity.GetCurrent().User.Value;
         bool first;
         using (var activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Activate"))
@@ -40,7 +47,7 @@ internal static class DesktopApp
             Application.SetCompatibleTextRenderingDefault(false);
             try
             {
-                using (var form = new DesktopWindow(AppDomain.CurrentDomain.BaseDirectory))
+                using (var form = new DesktopWindow(AppDomain.CurrentDomain.BaseDirectory, verifyHandshake))
                 {
                     // Create the handle on the UI thread before secondary launches can signal it.
                     IntPtr hwnd = form.Handle;
@@ -65,7 +72,8 @@ internal sealed class DesktopWindow : Form
 {
     private Backend backend;
     private readonly EngineManager engineManager;
-    private readonly string rootDir, profile, logs, sessionLog;
+    private readonly AppUpdateManager appUpdateManager;
+    private readonly string rootDir, profile, logs, sessionLog, verifyHandshakeFile;
     private readonly object logLock = new object();
     private readonly CancellationTokenSource cancel = new CancellationTokenSource();
     private readonly NotifyIcon tray;
@@ -74,12 +82,14 @@ internal sealed class DesktopWindow : Form
     private WebView2 browser;
     private Task loading = Task.FromResult(0);
     private UpdateCheckResult lastEngineCheck;
+    private AppUpdateRelease lastAppRelease;
     private int activeDownloads;
-    private bool exiting, closed, explainedHide;
+    private bool exiting, closed, explainedHide, handshakeWritten;
 
-    internal DesktopWindow(string root)
+    internal DesktopWindow(string root, string verifyHandshakeFile)
     {
         rootDir = root;
+        this.verifyHandshakeFile = verifyHandshakeFile;
         Text = DesktopApp.Title;
         Font = new Font("Segoe UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
@@ -92,6 +102,7 @@ internal sealed class DesktopWindow : Form
         sessionLog = Path.Combine(logs, "desktop-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")
             + "-" + Process.GetCurrentProcess().Id + ".log");
         engineManager = new EngineManager(root);
+        appUpdateManager = new AppUpdateManager(root, engineManager.DesktopAppVersion, engineManager.DesktopRepo);
         backend = new Backend(engineManager.GetActiveExePath(), logs);
         message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
             Padding = new Padding(24), Text = "번역 서버를 확인하고 있습니다…" };
@@ -140,7 +151,17 @@ internal sealed class DesktopWindow : Form
         trayMenu.Items.Add("앱 종료…", null, delegate { ConfirmExit(); });
         tray = new NotifyIcon { Icon = Icon, Text = DesktopApp.Title, ContextMenuStrip = trayMenu, Visible = true };
         tray.DoubleClick += delegate { RestoreWindow(); };
-        Shown += delegate { Log("앱 시작 (v" + engineManager.DesktopAppVersion + ", 엔진: " + engineManager.GetInstalledEngine().Tag + ")"); StartConnection(); CheckUpdatesInBackground(); };
+        Shown += delegate {
+            Log("앱 시작 (v" + engineManager.DesktopAppVersion + ", 엔진: " + engineManager.GetInstalledEngine().Tag + ")");
+            string recovered = appUpdateManager.RecoverInterruptedUpdateIfNeeded();
+            if (!string.IsNullOrEmpty(recovered))
+            {
+                Log("업데이트 복구 알림: " + recovered);
+                tray.ShowBalloonTip(5000, DesktopApp.Title, recovered, ToolTipIcon.Warning);
+            }
+            StartConnection();
+            CheckUpdatesInBackground();
+        };
     }
 
     private void Log(string text)
@@ -196,8 +217,13 @@ internal sealed class DesktopWindow : Form
             };
             core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e) {
                 Log(e.IsSuccess ? "WebUI 페이지 로드 완료" : "페이지 로드 실패: " + e.WebErrorStatus);
-                if (!e.IsSuccess && !exiting && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                if (e.IsSuccess)
+                    WriteUpdateHandshake("OK|" + engineManager.DesktopAppVersion);
+                else if (!exiting && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                {
+                    WriteUpdateHandshake("FAIL|WebUI navigation failed: " + e.WebErrorStatus);
                     ShowFailure("번역 화면을 열 수 없습니다. 앱 메뉴의 ‘다시 연결’을 눌러 주세요.");
+                }
             };
             core.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs e) {
                 var operation = e.DownloadOperation;
@@ -223,6 +249,7 @@ internal sealed class DesktopWindow : Form
         catch (Exception ex)
         {
             Log(ex.ToString());
+            WriteUpdateHandshake("FAIL|" + ex.Message);
             ShowFailure(ex is WebView2RuntimeNotFoundException
                 ? "Microsoft Edge WebView2 Runtime이 필요합니다. 설치한 뒤 앱 메뉴에서 다시 연결해 주세요."
                 : ex.Message);
@@ -251,6 +278,14 @@ internal sealed class DesktopWindow : Form
             && (uri.Host == "localhost" || uri.Host == "127.0.0.1" || uri.Host == "[::1]");
     }
 
+    private void WriteUpdateHandshake(string content)
+    {
+        if (handshakeWritten || string.IsNullOrWhiteSpace(verifyHandshakeFile)) return;
+        handshakeWritten = true;
+        try { File.WriteAllText(verifyHandshakeFile, content, Encoding.UTF8); }
+        catch (Exception ex) { Log("업데이트 핸드셰이크 기록 실패: " + ex.Message); }
+    }
+
     private async void CheckUpdatesInBackground()
     {
         try
@@ -265,7 +300,21 @@ internal sealed class DesktopWindow : Form
                     ToolTipIcon.Info);
             }
         }
-        catch (Exception ex) { Log("백그라운드 업데이트 확인 실패: " + ex.Message); }
+        catch (Exception ex) { Log("백그라운드 엔진 업데이트 확인 실패: " + ex.Message); }
+
+        try
+        {
+            var appRel = await Task.Run(() => appUpdateManager.CheckForUpdates(false));
+            lastAppRelease = appRel;
+            if (appRel != null && appRel.HasUpdate && !string.IsNullOrEmpty(appRel.LatestVersion) && !exiting && !closed)
+            {
+                Log("새 데스크톱 앱 버전 감지: " + appRel.LatestVersion);
+                tray.ShowBalloonTip(5000, DesktopApp.Title,
+                    "새 데스크톱 앱(" + appRel.LatestVersion + ")이 공개되었습니다. ‘도움말 → 데스크톱 앱 업데이트 확인’에서 업데이트할 수 있습니다.",
+                    ToolTipIcon.Info);
+            }
+        }
+        catch (Exception ex) { Log("백그라운드 앱 업데이트 확인 실패: " + ex.Message); }
     }
 
     private async void CheckUpdatesManually()
@@ -281,29 +330,24 @@ internal sealed class DesktopWindow : Form
         }
     }
 
-    private async void CheckDesktopAppUpdateManually()
+    private void CheckDesktopAppUpdateManually()
     {
-        try
+        using (var dlg = new AppUpdateDialog(appUpdateManager, rootDir, lastAppRelease, CanModifyEngine, ExitForAppUpdate, Log))
         {
-            var info = await Task.Run(() => engineManager.CheckDesktopAppUpdate(true));
-            if (!string.IsNullOrEmpty(info.ErrorMessage))
-            {
-                MessageBox.Show(this, info.ErrorMessage, "데스크톱 앱 업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            string text = info.HasUpdate
-                ? "새 데스크톱 앱 버전이 있습니다.\n\n현재 버전: " + info.CurrentVersion + "\n최신 버전: " + info.LatestVersion + "\n\nGitHub Release 페이지로 이동하시겠습니까?"
-                : "현재 최신 데스크톱 앱을 사용 중입니다.\n\n현재 버전: " + info.CurrentVersion + "\n최신 버전: " + info.LatestVersion + "\n\nRelease 페이지를 여시겠습니까?";
-            if (MessageBox.Show(this, text, "데스크톱 앱 업데이트 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
-                info.HasUpdate ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-            {
-                if (!string.IsNullOrEmpty(info.HtmlUrl)) OpenLink(new Uri(info.HtmlUrl));
-            }
+            dlg.ShowDialog(this);
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "앱 업데이트 확인 실패: " + ex.Message, DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
+    }
+
+    private async void ExitForAppUpdate()
+    {
+        if (exiting) return;
+        exiting = true;
+        cancel.Cancel();
+        try { await loading; } catch { }
+        try { backend.StopOwned(); } catch { }
+        Log("데스크톱 앱 자체 업데이트를 위해 정상 종료합니다.");
+        closed = true;
+        Close();
     }
 
     private void ShowAboutDialog()
@@ -320,9 +364,17 @@ internal sealed class DesktopWindow : Form
 
     private bool CanModifyEngine()
     {
+        using (var probeLock = UpdateLock.TryAcquire(rootDir, 0))
+        {
+            if (probeLock == null)
+            {
+                MessageBox.Show(this, "다른 앱 또는 번역 엔진 업데이트 작업이 진행 중입니다. 완료 후 다시 시도해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
         if (Volatile.Read(ref activeDownloads) > 0)
         {
-            MessageBox.Show(this, "진행 중인 PDF 다운로드가 있습니다. 완료된 뒤 엔진을 변경해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "진행 중인 PDF 다운로드가 있습니다. 완료된 뒤 업데이트를 진행해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
         if (!loading.IsCompleted)
@@ -332,12 +384,12 @@ internal sealed class DesktopWindow : Form
         }
         if (downloads.Enabled && !backend.OwnsServer)
         {
-            MessageBox.Show(this, "별도로 실행된 외부 pdf2zh 서버에 연결되어 있습니다. 외부 서버를 먼저 종료한 뒤 엔진을 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "별도로 실행된 외부 pdf2zh 서버에 연결되어 있습니다. 외부 서버를 먼저 종료한 뒤 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
         if (backend.OwnsServer && backend.IsTranslationBusy())
         {
-            MessageBox.Show(this, "현재 PDF 번역 작업이 진행 중입니다. 번역이 끝난 뒤 엔진을 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "현재 PDF 번역 작업이 진행 중입니다. 번역이 끝난 뒤 업데이트해 주세요.", DesktopApp.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
         return true;

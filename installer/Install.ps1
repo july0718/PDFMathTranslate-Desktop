@@ -19,12 +19,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $webView2DownloadUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 $launcher = 'PDFMathTranslate-Desktop.exe'
+$updater = 'PDFMathTranslate-Updater.exe'
 $manifestName = 'engine-manifest.json'
-$appFiles = @($launcher, $manifestName, 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')
+$appFiles = @($launcher, $updater, $manifestName, 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt')
 $marker = 'desktop-install.json'
 
 # Built-in fallback defaults (overridden by engine-manifest.json when present)
-$appVersion = '1.1.0'
+$appVersion = '1.2.0'
 $engineRepo = 'PDFMathTranslate-next/PDFMathTranslate-next'
 $stableTag = 'v2.10.2'
 $stableBabelDoc = 'v0.7.1'
@@ -643,6 +644,7 @@ function Confirm-OrUpgradeExisting([string]$Root, [string]$ResolvedAppDir) {
         product = 'PDFMathTranslate-Desktop'
         format = 2
         appVersion = $appVersion
+        previousAppVersion = if ($receipt.appVersion) { [string]$receipt.appVersion } else { '1.0.0' }
         activeTag = $tag
         release = if ($receipt.release) { [string]$receipt.release } else { $stableReleaseName }
     }

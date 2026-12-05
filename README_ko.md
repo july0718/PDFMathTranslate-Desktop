@@ -20,8 +20,8 @@ PDFMathTranslate Desktop은 터미널 실행과 웹 브라우저 접속이 필�
 - **파일 업로드 및 다운로드:** WebView2 기본 파일 선택기와 Windows `다운로드` 폴더 저장을 그대로 지원하며, 상단 메뉴의 **다운로드 목록**에서 바로 확인할 수 있습니다.
 - **오류 로그 자동 저장:** 앱 세션 로그(`desktop-*.log`)와 서버 로그(`server-*.log`)를 자동 기록합니다.
 - **번역 엔진 버전 관리 및 롤백 (v1.1.0):** 데스크톱 앱 버전, 설치된 엔진, 권장 안정 버전(`v2.10.2 / BabelDOC v0.7.1`), 최신 정식 버전을 독립적으로 관리합니다. 백그라운드(24시간 캐시) 및 수동 업데이트 확인을 지원하며, 사용자 승인 없이 엔진을 교체하지 않습니다. SHA-256 검증, 격리 포트 사전 실행 검증, 자동·수동 롤백을 제공합니다.
-- **데스크톱 앱 자체 업데이트 확인 (v1.1.0):** **도움말 → 데스크톱 앱 업데이트 확인**에서 최신 데스크톱 앱 릴리스를 확인하고 Release 페이지로 이동할 수 있습니다.
-- **간편 설치 프로그램:** 관리자 권한 없이 `%LOCALAPPDATA%`에 설치되며, 권장 안정/최신/특정 버전 선택, 기존 로컬 원본 재사용, 기존 v1.0.0 설치본 안전 마이그레이션, WebView2 Runtime 감지를 지원합니다.
+- **데스크톱 앱 자체 업데이트 및 롤백 (v1.2.0):** **도움말 → 데스크톱 앱 업데이트 확인**에서 최신 버전을 확인하고 사용자 승인 후 다운로드, SHA-256 무결성 검증, 기존 앱 백업, 독립 실행기(`PDFMathTranslate-Updater.exe`)를 통한 안전한 파일 교체, 재실행 핸드셰이크 검증, 실패 시 자동 롤백까지 수행합니다. 기존 번역 엔진·설정·결과물은 그대로 보존됩니다.
+- **간편 설치 프로그램:** 관리자 권한 없이 `%LOCALAPPDATA%`에 설치되며, 권장 안정/최신/특정 버전 선택, 기존 로컬 원본 재사용, 기존 v1.0.0/v1.1.0 설치본 안전 마이그레이션, WebView2 Runtime 감지를 지원합니다.
 
 ## 지원 운영체제 및 시스템 요구사항
 
@@ -35,7 +35,7 @@ PDFMathTranslate Desktop은 터미널 실행과 웹 브라우저 접속이 필�
 
 ## 다운로드 및 설치 방법
 
-1. [Releases](../../releases) 페이지에서 `PDFMathTranslate-Desktop-v1.1.0-win64.zip`을 다운로드합니다.
+1. [Releases](../../releases) 페이지에서 `PDFMathTranslate-Desktop-v1.2.0-win64.zip`을 다운로드합니다.
 2. 다운로드한 ZIP 파일의 **전체 내용**을 임시 폴더에 압축 해제합니다.
 3. **`Install.cmd`**를 더블클릭하여 실행합니다. (관리자 권한 불필요)
 4. 권장 안정 버전(기본), 공식 최신 정식 버전, 특정 버전 태그, 기존 원본 재사용 또는 로컬 ZIP 중 원하는 방식을 선택해 설치합니다.
@@ -99,13 +99,14 @@ PDF 번역을 완료하면 두 가지 결과 PDF가 생성됩니다:
 
 앱 상단 메뉴 **앱 -> 로그 폴더 열기**를 누르면 로그 폴더가 바로 열립니다.
 
-## 업데이트 및 번역 엔진 버전 관리
+## 업데이트 및 버전 관리
 
-- **앱 내 번역 엔진 업데이트 및 롤백:** 상단 메뉴 **번역 엔진 → 버전 정보 및 관리…**에서 최신 버전 확인, 안정/최신/특정 버전 설치(격리 포트 검증 포함), 이전 정상 버전 복구 및 오래된 엔진 정리를 수행할 수 있습니다. 자세한 절차는 [docs/ENGINE_UPDATES.md](docs/ENGINE_UPDATES.md)를 참고하세요.
-- **기존 v1.0.0 → v1.1.0 데스크톱 앱 업그레이드:**
+- **앱 내 데스크톱 앱 자체 업데이트 (v1.2.0+):** **도움말 → 데스크톱 앱 업데이트 확인**에서 최신 버전을 다운로드·검증·백업·교체·재실행하며, 실패 시 자동 복구 및 수동 이전 버전 복구를 지원합니다. 자세한 내용은 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)를 참고하세요.
+- **앱 내 번역 엔진 업데이트 및 롤백:** **번역 엔진 → 버전 정보 및 관리…**에서 `pdf2zh-next` / `BabelDOC` 엔진을 독립적으로 관리합니다. 자세한 내용은 [docs/ENGINE_UPDATES.md](docs/ENGINE_UPDATES.md)를 참고하세요.
+- **기존 v1.0.0 / v1.1.0 → v1.2.0 업그레이드 (최초 1회 수동 업그레이드):**
   1. 실행 중인 **PDFMathTranslate Desktop**을 완전히 종료합니다(**파일 / 앱 → 앱 종료…**).
-  2. `PDFMathTranslate-Desktop-v1.1.0-win64.zip`을 압축 해제한 뒤 `Install.cmd`를 실행하고 업그레이드를 승인합니다(PowerShell 비대화형: `.\Install.ps1 -Upgrade -NonInteractive`).
-  3. 기존 엔진, 번역 결과물(`pdf2zh_files`), 로그, WebView2 프로필 및 `%USERPROFILE%\.config\pdf2zh\config.v3.toml`이 안전하게 보존되며 버전 관리 구조로 자동 마이그레이션됩니다.
+  2. `PDFMathTranslate-Desktop-v1.2.0-win64.zip`을 압축 해제한 뒤 `Install.cmd`를 실행하고 업그레이드를 승인합니다(PowerShell 비대화형: `.\Install.ps1 -Upgrade -NonInteractive`).
+  3. 기존 엔진, 번역 결과물(`pdf2zh_files`), 로그, WebView2 프로필 및 `%USERPROFILE%\.config\pdf2zh\config.v3.toml`이 안전하게 보존됩니다. `v1.2.0` 설치 이후부터는 앱 내부에서 바로 자체 업데이트할 수 있습니다.
 
 ## 삭제 방법
 
@@ -126,15 +127,13 @@ PDF 번역을 완료하면 두 가지 결과 PDF가 생성됩니다:
 
 ## 검증 현황 및 미검증 항목
 
-- **v1.1.0 검증 완료:**
-  - Windows x64 빌드(`scripts/Build.ps1`) 및 배포 패키징(`scripts/Package.ps1`).
-  - 실제 PC의 `v1.0.0` 설치본을 `v1.1.0`으로 현장 업그레이드(`runtime\pdf2zh` → `runtime\versions\v2.10.2\pdf2zh` 마이그레이션, 기존 번역 결과물·로그·WebView2 프로필·사용자 설정 보존).
-  - 바탕화면 바로가기 실행, WebView2 WebUI 로드, 공식 GitHub Releases API 실조회(원본 엔진 및 데스크톱 앱 최신 버전 확인, 24시간 캐시 생성).
-  - 마이그레이션된 실제 엔진의 자동 실행/종료, 번역 중 업데이트 방지 큐 상태 검사(`gradio_api/queue/status`), 실제 `SiliconFlowFree` 영한 PDF 번역 및 다운로드·한글 추출 검증.
-  - 전체 격리 자동 테스트 스위트(`Run-BackendTests.ps1`, `Run-EngineManagerTests.ps1`, `Test-Installer.ps1`).
-- **v1.1.0 미검증 항목:**
-  - WebView2 Runtime 및 VC++ 재배포 패키지가 없는 완전 신규(클린) Windows 10/11 PC 또는 VM 환경에서의 최초 설치 테스트.
-  - 향후 `v2.10.2` 이후 실제 공개될 신규 `PDFMathTranslate-next` 정식 릴리스에 대한 실서버 엔드투엔드 업데이트 테스트(현재 `v2.10.2`가 최신 정식 버전이며, 업데이트·롤백 흐름은 로컬 모의 GitHub API 및 테스트 픽스처 엔진으로 검증 완료).
+- **v1.2.0 검증 완료 (자동·모의 통합 테스트):**
+  - Windows x64 빌드(`PDFMathTranslate-Desktop.exe` + `PDFMathTranslate-Updater.exe`), 버전 단일 기준 일치 검증 및 패키징.
+  - 4종 격리 자동 테스트 스위트(`Run-BackendTests.ps1`, `Run-EngineManagerTests.ps1`, `Run-AppUpdateTests.ps1`, `Test-Installer.ps1`): SemVer 비교, Draft/Pre-release 및 `Source code` 제외, `.sha256` 검증, API 제한/오프라인, 다운로드 취소, 경로 탈출 차단, 동시성 잠금, 모의 `v1.2.0 → v1.2.1` 자체 업데이트·핸드셰이크·Updater 자체 교체, 손상 `v1.2.2` 자동 롤백, 수동 롤백, 중단 트랜잭션 크래시 복구, `v1.0.0 → v1.2.0` 및 `v1.1.0 → v1.2.0` 마이그레이션.
+- **v1.2.0 미검증 항목:**
+  - WebView2 Runtime 및 VC++ 재배포 패키지가 없는 완전 신규(클린) Windows 10/11 PC/VM 최초 설치 테스트.
+  - 향후 실제 공개될 `v1.2.0` 이후 후속 GitHub Release에 대한 실서버 엔드투엔드 자체 업데이트(로컬 모의 GitHub API 및 모의 `v1.2.1` 패키지로 검증 완료).
+  - 향후 `v2.10.2` 이후 실제 공개될 신규 `PDFMathTranslate-next` 정식 릴리스에 대한 실서버 엔진 업데이트.
 
 ## 소스코드 빌드 방법
 

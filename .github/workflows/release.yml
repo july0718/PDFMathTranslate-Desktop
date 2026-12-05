@@ -19,7 +19,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build PDFMathTranslate Desktop (x64)
+      - name: Verify Version Consistency
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $manifest = Get-Content -LiteralPath engine-manifest.json -Raw | ConvertFrom-Json
+          if ([string]$manifest.desktopAppVersion -ne $ver) { throw "VERSION ($ver) != engine-manifest.json ($($manifest.desktopAppVersion))" }
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$ver") { throw "Tag ($($env:GITHUB_REF_NAME)) != v$ver" }
+          Write-Host "Version consistency verified: v$ver"
+
+      - name: Build Desktop App and Updater (x64)
         shell: pwsh
         run: .\scripts\Build.ps1
 
@@ -31,6 +40,10 @@ jobs:
         shell: pwsh
         run: .\tests\Run-EngineManagerTests.ps1
 
+      - name: Run App Self-Update & Rollback Tests
+        shell: pwsh
+        run: .\tests\Run-AppUpdateTests.ps1
+
       - name: Run Installer Tests
         shell: pwsh
         run: .\tests\Test-Installer.ps1
@@ -38,6 +51,24 @@ jobs:
       - name: Package Release ZIP and SHA-256
         shell: pwsh
         run: .\scripts\Package.ps1
+
+      - name: Audit Release ZIP Contents
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $zip = "dist\PDFMathTranslate-Desktop-v$ver-win64.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
+          try {
+            $names = @($z.Entries | ForEach-Object { $_.FullName })
+            foreach ($req in @('PDFMathTranslate-Desktop.exe','PDFMathTranslate-Updater.exe','engine-manifest.json','Install.ps1','Install.cmd','LICENSE')) {
+              if ($names -notcontains $req) { throw "Missing required file in release ZIP: $req" }
+            }
+            foreach ($n in $names) {
+              if ($n -like '*.pdf' -or $n -like '*.log' -or $n -like '*config.v3.toml*') { throw "Forbidden file in release ZIP: $n" }
+            }
+            Write-Host "Release ZIP audit passed ($($names.Count) files)."
+          } finally { $z.Dispose() }
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
@@ -54,31 +85,34 @@ jobs:
           draft: false
           generate_release_notes: true
           body: |
-            ## PDFMathTranslate Desktop
+            ## PDFMathTranslate Desktop v1.2.0
 
             An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC).
 
-            ### Highlights in v1.1.0
-            - **Translation Engine Version Management:** Independently tracks Desktop App, Installed Engine, Recommended Stable (`v2.10.2 / BabelDOC v0.7.1`), and Latest official GitHub releases.
-            - **Safe Engine Updates & Rollback:** Mandatory SHA-256 verification, ZIP path-traversal protection, isolated-port startup probe before activation, automatic rollback on activation failure, and one-click manual rollback to the previous known-good version.
-            - **Installer Version Selection & v1.0.0 Migration:** Choose Recommended Stable, Latest, Specific tag, local reuse, or local ZIP; safely upgrades existing v1.0.0 installations in place while preserving user files and settings.
-            - **Desktop App Update Check:** Check for newer desktop releases from **Help → Check Desktop App Updates**.
+            ### Highlights in v1.2.0
+            - **Desktop App Self-Update (`AppUpdateManager` + `PDFMathTranslate-Updater.exe`):** Check for new desktop app releases in-app (**Help → Check Desktop App Updates**), review Release Notes, approve updates, verify SHA-256 integrity, back up the existing app automatically, replace files via a standalone temporary copy of `PDFMathTranslate-Updater.exe`, relaunch, and verify startup initialization via a handshake (`--verify-update`).
+            - **Automatic & Manual Rollback:** Automatically restores the previous working app version on replacement, launch, or initialization failure (and recovers interrupted transactions on next startup). Includes one-click manual rollback from the update dialog.
+            - **Data & Engine Preservation:** App updates only replace explicit app files; `runtime/versions/`, `active-engine.json`, translated PDFs, WebView2 profile, logs, shortcuts, and `%USERPROFILE%\.config\pdf2zh\config.v3.toml` remain untouched.
+            - **Concurrency Safety:** Shared cross-process `UpdateLock` mutex prevents simultaneous app updates, engine updates, and duplicate updater instances.
 
-            ### Quick Install / Upgrade
-            1. Download `PDFMathTranslate-Desktop-v1.1.0-win64.zip` and verify its `.sha256` checksum.
-            2. Extract all files to a temporary folder and double-click `Install.cmd`.
-            3. Existing `v1.0.0` users: exit the app first, then confirm the in-place upgrade prompt (or run `.\Install.ps1 -Upgrade -NonInteractive`).
+            ### Upgrading from v1.0.0 / v1.1.0 to v1.2.0
+            Since `v1.0.0` and `v1.1.0` do not yet include `PDFMathTranslate-Updater.exe`, upgrading to `v1.2.0` uses the installer once:
+            1. Fully exit PDFMathTranslate Desktop (**File → Exit…**).
+            2. Download and extract `PDFMathTranslate-Desktop-v1.2.0-win64.zip`.
+            3. Double-click `Install.cmd` and confirm the upgrade (or run `.\Install.ps1 -Upgrade -NonInteractive`).
+            4. From `v1.2.0` onward, future desktop app updates can be installed directly from inside the app.
 
-            ### Verification & Unverified Items (v1.1.0)
-            - **Verified:**
-              - Windows x64 build in CI/local, backend Job Object ownership & active translation queue guard tests, `EngineManager` tests (API lookup, prerelease exclusion, asset selection, rate-limit/offline handling, SHA-256, isolated probe, update & rollback, desktop app update check), and installer tests (version selection & v1.0.0 migration).
-              - Live in-place upgrade from `v1.0.0` to `v1.1.0`, Desktop shortcut launch, live GitHub API version checks, and real `SiliconFlowFree` English → Korean PDF translation & download.
+            ### Verification & Unverified Items (v1.2.0)
+            - **Verified (Live & Automated):**
+              - Windows x64 build (`PDFMathTranslate-Desktop.exe` + `PDFMathTranslate-Updater.exe`), version consistency check, backend Job Object & active translation guard tests, `EngineManager` tests (19/19), `AppUpdateManager` & `Updater.exe` tests (mock `v1.2.0 → v1.2.1` self-update, handshake, automatic & manual rollback, crash recovery, independent `--recover` when `Desktop.exe` is deleted, concurrency lock), and installer `v1.0.0 → v1.2.0` & `v1.1.0 → v1.2.0` migration tests.
+              - Live `v1.1.0 → v1.2.0` upgrade on personal PC, Desktop shortcut launch, live `WebView2 NavigationCompleted` handshake (`OK|1.2.0`), live GitHub Releases API check, and live `SiliconFlowFree` English → Korean PDF translation & download.
             - **Not yet verified:**
               - Fresh (clean) Windows 10/11 PC/VM installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
-              - Live end-to-end upgrade against a future upstream `PDFMathTranslate-next` release newer than `v2.10.2` (currently `v2.10.2` is the latest official release).
+              - Live end-to-end self-update against a future public GitHub Release newer than `v1.2.0` (verified against a local mock GitHub Release API and mock `v1.2.1` package).
+              - Interactive mouse click-through of `AppUpdateDialog` / `EngineDialog` buttons (recommended manual UI check after upgrading).
 
             ### License
-            Licensed under **AGPL-3.0**. See `LICENSE` and `THIRD_PARTY_NOTICES.md` inside the package.
+            Licensed under **AGPL-3.0**. Note: SHA-256 verifies download integrity and does not replace Authenticode code signing.
           files: |
             dist/*.zip
             dist/*.sha256

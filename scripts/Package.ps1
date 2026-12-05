@@ -20,6 +20,7 @@ $shaPath = $zipPath + '.sha256'
 
 $buildFiles = @(
     'PDFMathTranslate-Desktop.exe',
+    'PDFMathTranslate-Updater.exe',
     'engine-manifest.json',
     'Microsoft.Web.WebView2.Core.dll',
     'Microsoft.Web.WebView2.WinForms.dll',

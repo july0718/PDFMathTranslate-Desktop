@@ -10,6 +10,19 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'build' }
 $vendorDir = Join-Path $repoRoot ("vendor\webview2-$WebView2Version")
 
+$versionFile = Join-Path $repoRoot 'VERSION'
+$manifestSrc = Join-Path $repoRoot 'engine-manifest.json'
+$appVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
+    throw "Invalid VERSION format: '$appVersion' (expected X.Y.Z)"
+}
+if ([IO.File]::Exists($manifestSrc)) {
+    $manifestObj = Get-Content -LiteralPath $manifestSrc -Raw | ConvertFrom-Json
+    if ([string]$manifestObj.desktopAppVersion -ne $appVersion) {
+        throw "Version mismatch: VERSION is '$appVersion' but engine-manifest.json desktopAppVersion is '$($manifestObj.desktopAppVersion)'"
+    }
+}
+
 $requiredWebViewFiles = @(
     'Microsoft.Web.WebView2.Core.dll',
     'Microsoft.Web.WebView2.WinForms.dll',
@@ -75,44 +88,71 @@ if (Test-WebView2Files $WebView2Dir) {
 foreach ($name in $requiredWebViewFiles) {
     Copy-Item -LiteralPath (Join-Path $resolvedWebView2 $name) -Destination (Join-Path $OutputDir $name) -Force
 }
-
-$desktopCs = Join-Path $repoRoot 'src\Desktop.cs'
-$backendCs = Join-Path $repoRoot 'src\Backend.cs'
-$engineManagerCs = Join-Path $repoRoot 'src\EngineManager.cs'
-$engineDialogCs = Join-Path $repoRoot 'src\EngineDialog.cs'
-$manifestSrc = Join-Path $repoRoot 'engine-manifest.json'
-$iconPath = Join-Path $repoRoot 'assets\desktop.ico'
-$outExe = Join-Path $OutputDir 'PDFMathTranslate-Desktop.exe'
-$coreDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.Core.dll'
-$winFormsDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.WinForms.dll'
-
 if ([IO.File]::Exists($manifestSrc)) {
     Copy-Item -LiteralPath $manifestSrc -Destination (Join-Path $OutputDir 'engine-manifest.json') -Force
 }
 
-& $compiler `
-    /nologo `
-    /target:winexe `
-    /platform:x64 `
-    /optimize+ `
-    /codepage:65001 `
-    "/win32icon:$iconPath" `
-    "/out:$outExe" `
-    /r:System.Windows.Forms.dll `
-    /r:System.Drawing.dll `
-    /r:System.Web.Extensions.dll `
-    /r:System.IO.Compression.dll `
-    /r:System.IO.Compression.FileSystem.dll `
-    "/r:$coreDll" `
-    "/r:$winFormsDll" `
-    $desktopCs `
-    $backendCs `
-    $engineManagerCs `
-    $engineDialogCs
+$asmInfoPath = Join-Path ([IO.Path]::GetTempPath()) ("pmt-asminfo-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".cs")
+$asmInfoCode = @"
+using System.Reflection;
+[assembly: AssemblyTitle("PDFMathTranslate Desktop")]
+[assembly: AssemblyProduct("PDFMathTranslate Desktop")]
+[assembly: AssemblyVersion("$appVersion.0")]
+[assembly: AssemblyFileVersion("$appVersion.0")]
+[assembly: AssemblyInformationalVersion("$appVersion")]
+"@
+[IO.File]::WriteAllText($asmInfoPath, $asmInfoCode, [Text.UTF8Encoding]::new($false))
 
-if ($LASTEXITCODE -ne 0) {
-    throw "C# compiler failed with exit code $LASTEXITCODE"
+try {
+    $iconPath = Join-Path $repoRoot 'assets\desktop.ico'
+    $outDesktop = Join-Path $OutputDir 'PDFMathTranslate-Desktop.exe'
+    $outUpdater = Join-Path $OutputDir 'PDFMathTranslate-Updater.exe'
+    $coreDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.Core.dll'
+    $winFormsDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.WinForms.dll'
+
+    & $compiler `
+        /nologo `
+        /target:winexe `
+        /platform:x64 `
+        /optimize+ `
+        /codepage:65001 `
+        "/win32icon:$iconPath" `
+        "/out:$outDesktop" `
+        /r:System.Windows.Forms.dll `
+        /r:System.Drawing.dll `
+        /r:System.Web.Extensions.dll `
+        /r:System.IO.Compression.dll `
+        /r:System.IO.Compression.FileSystem.dll `
+        "/r:$coreDll" `
+        "/r:$winFormsDll" `
+        $asmInfoPath `
+        (Join-Path $repoRoot 'src\Desktop.cs') `
+        (Join-Path $repoRoot 'src\Backend.cs') `
+        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\EngineManager.cs') `
+        (Join-Path $repoRoot 'src\EngineDialog.cs') `
+        (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
+        (Join-Path $repoRoot 'src\AppUpdateDialog.cs')
+    if ($LASTEXITCODE -ne 0) { throw "Desktop C# compiler failed with exit code $LASTEXITCODE" }
+
+    & $compiler `
+        /nologo `
+        /target:winexe `
+        /platform:x64 `
+        /optimize+ `
+        /codepage:65001 `
+        "/win32icon:$iconPath" `
+        "/out:$outUpdater" `
+        /r:System.Web.Extensions.dll `
+        $asmInfoPath `
+        (Join-Path $repoRoot 'src\Updater.cs') `
+        (Join-Path $repoRoot 'src\UpdateCoordinator.cs')
+    if ($LASTEXITCODE -ne 0) { throw "Updater C# compiler failed with exit code $LASTEXITCODE" }
+
+    $b1 = Get-Item -LiteralPath $outDesktop
+    $b2 = Get-Item -LiteralPath $outUpdater
+    Write-Host "Built: $($b1.FullName) ($($b1.Length) bytes, v$($b1.VersionInfo.FileVersion))"
+    Write-Host "Built: $($b2.FullName) ($($b2.Length) bytes, v$($b2.VersionInfo.FileVersion))"
+} finally {
+    if ([IO.File]::Exists($asmInfoPath)) { [IO.File]::Delete($asmInfoPath) }
 }
-
-$built = Get-Item -LiteralPath $outExe
-Write-Host "Built: $($built.FullName) ($($built.Length) bytes)"

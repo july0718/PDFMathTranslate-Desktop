@@ -185,7 +185,7 @@ class EngineManagerTests
                     }
                     else if (path == "/repos/july0718/PDFMathTranslate-Desktop/releases/latest")
                     {
-                        string json = "{\"tag_name\":\"v1.2.0\",\"published_at\":\"2026-12-10T00:00:00Z\",\"body\":\"New desktop features\",\"html_url\":\"https://github.com/july0718/PDFMathTranslate-Desktop/releases/tag/v1.2.0\"}";
+                        string json = "{\"tag_name\":\"v1.9.0\",\"published_at\":\"2026-12-10T00:00:00Z\",\"body\":\"New desktop features\",\"html_url\":\"https://github.com/july0718/PDFMathTranslate-Desktop/releases/tag/v1.9.0\"}";
                         byte[] b = Encoding.UTF8.GetBytes(json);
                         ctx.Response.ContentType = "application/json";
                         ctx.Response.OutputStream.Write(b, 0, b.Length);
@@ -289,7 +289,7 @@ class EngineManagerTests
 
             // 12. Desktop App self-update check
             var appUpdate = mgr.CheckDesktopAppUpdate(true);
-            Assert(appUpdate.HasUpdate && appUpdate.LatestVersion == "v1.2.0" && appUpdate.CurrentVersion == "v1.1.0", "desktop app self-update check");
+            Assert(appUpdate.HasUpdate && appUpdate.LatestVersion == "v1.9.0" && appUpdate.CurrentVersion == "v1.2.0", "desktop app self-update check");
 
             // 13. Offline / unreachable API check (never crashes)
             var offlineMgr = new EngineManager(Path.Combine(work, "offline-app"), "http://127.0.0.1:1");

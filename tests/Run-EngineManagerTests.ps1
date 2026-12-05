@@ -17,6 +17,7 @@ try {
         /r:System.IO.Compression.dll `
         /r:System.IO.Compression.FileSystem.dll `
         (Join-Path $PSScriptRoot 'EngineManagerTests.cs') `
+        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
         (Join-Path $repoRoot 'src\EngineManager.cs') `
         (Join-Path $repoRoot 'src\Backend.cs')
     if ($LASTEXITCODE -ne 0) { throw "EngineManagerTests compile failed ($LASTEXITCODE)" }
