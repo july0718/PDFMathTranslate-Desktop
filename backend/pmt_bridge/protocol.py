@@ -33,12 +33,20 @@ class ProtocolChannel:
             msg = {"v": PROTOCOL_VERSION, "type": msg_type, "seq": self._seq}
             msg.update(fields)
             line = json.dumps(msg, ensure_ascii=False, default=str)
-            masked = line if bypass_redact else self._redactor.mask(line)
+            # Redact user-profile paths only in log/error frames so result/importConfig file paths stay valid.
+            if bypass_redact:
+                masked = line
+            elif msg_type in ("log", "error"):
+                masked = self._redactor.mask(line)
+            else:
+                masked = self._redactor.mask_secrets(line)
             if len(masked.encode("utf-8")) > MAX_LINE_BYTES:
                 if "detail" in msg and isinstance(msg["detail"], str):
                     msg["detail"] = msg["detail"][:4096] + "…(truncated)"
                 line = json.dumps(msg, ensure_ascii=False, default=str)
-                masked = line if bypass_redact else self._redactor.mask(line)
+                masked = line if bypass_redact else (
+                    self._redactor.mask(line) if msg_type in ("log", "error") else self._redactor.mask_secrets(line)
+                )
             self._stream.write(masked + "\n")
             self._stream.flush()
 

@@ -253,7 +253,7 @@ public sealed class BridgeSession : ITranslationSession
                             NoWatermarkDualPath: frame.DualNoWatermark,
                             AutoGlossaryPath: frame.AutoGlossary,
                             TotalSeconds: frame.TotalSeconds ?? 0.0,
-                            PeakMemoryBytes: frame.PeakMemory,
+                            PeakMemoryBytes: frame.PeakMemory.HasValue ? (long)Math.Round(frame.PeakMemory.Value) : null,
                             TokenUsage: BridgeFrameMapper.ParseTokenUsage(frame.TokenUsage))));
                         terminalEventSent = true;
                         break;

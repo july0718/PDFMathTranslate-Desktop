@@ -20,7 +20,7 @@ class Redactor:
         # Replace longer secrets first to prevent partial leaks.
         self._secrets.sort(key=len, reverse=True)
 
-    def mask(self, text: str) -> str:
+    def mask_secrets(self, text: str) -> str:
         if not isinstance(text, str) or not text:
             return text
         result = text
@@ -29,6 +29,12 @@ class Redactor:
         result = _BEARER_RE.sub(r"\1[REDACTED]", result)
         result = _SK_RE.sub("[REDACTED]", result)
         result = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", result)
+        return result
+
+    def mask(self, text: str) -> str:
+        result = self.mask_secrets(text)
+        if not isinstance(result, str) or not result:
+            return result
         if self._user_profile and len(self._user_profile) > 3:
             result = result.replace(self._user_profile, "<USER>")
             alt = self._user_profile.replace("\\", "/")

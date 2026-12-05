@@ -24,6 +24,11 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Setup Python 3.13 (for Fake-Engine Bridge Tests)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Verify Version Consistency
         shell: pwsh
         run: |
@@ -37,9 +42,13 @@ jobs:
         shell: pwsh
         run: .\scripts\Build.ps1
 
-      - name: Run .NET Unit Tests (Core & Lifecycle)
+      - name: Run Python Bridge Tests (IT-BR-01, Fake Engine)
         shell: pwsh
-        run: dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --verbosity normal
+        run: python -I -X utf8 -B -m unittest discover -s tests/Bridge.Tests -v
+
+      - name: Run .NET Unit & Fake-Engine Integration Tests (Excluding RealEngine)
+        shell: pwsh
+        run: dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine" --verbosity normal
 
       - name: Run Backend Integration Tests
         shell: pwsh

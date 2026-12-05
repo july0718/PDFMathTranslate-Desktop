@@ -46,7 +46,7 @@ internal sealed record BridgeFrame(
     string? DualNoWatermark = null,
     string? AutoGlossary = null,
     double? TotalSeconds = null,
-    long? PeakMemory = null,
+    double? PeakMemory = null,
     JsonElement? TokenUsage = null,
     int? ExitCode = null,
     string? Outcome = null,
