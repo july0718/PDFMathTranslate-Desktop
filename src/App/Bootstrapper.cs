@@ -186,6 +186,13 @@ public sealed class Bootstrapper : IAsyncDisposable
             sp.GetRequiredService<IUiRefreshTimer>(),
             jobsWorkRoot));
         builder.Services.AddSingleton<HistoryViewModel>();
+        builder.Services.AddSingleton(_ => new GlossaryService(userDataRoot));
+        builder.Services.AddSingleton<GlossaryViewModel>();
+        builder.Services.AddSingleton(sp => new ProviderCatalogService(
+            userDataRoot,
+            backend,
+            sp.GetRequiredService<SettingsService>(),
+            sp.GetRequiredService<ISecretStore>()));
         builder.Services.AddSingleton<DocumentTokenRegistry>();
         builder.Services.AddSingleton(_ => new SharedViewerEnvironmentProvider(userDataRoot));
         builder.Services.AddSingleton<ViewerViewModel>();
@@ -195,6 +202,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<QueuePage>();
         builder.Services.AddSingleton<HistoryPage>();
         builder.Services.AddSingleton<ViewerPage>();
+        builder.Services.AddSingleton<GlossaryPage>();
         builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 

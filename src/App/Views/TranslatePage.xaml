@@ -261,13 +261,97 @@
                                     Text="{Binding Pages, UpdateSourceTrigger=PropertyChanged}" />
 
                         <TextBlock Text="저장 폴더" FontSize="13" Margin="0,0,0,4" />
-                        <DockPanel Margin="0,0,0,16">
+                        <DockPanel Margin="0,0,0,12">
                             <ui:Button DockPanel.Dock="Right"
                                        Margin="6,0,0,0"
                                        Content="찾아보기"
                                        Click="OnBrowseOutputFolderClick" />
                             <ui:TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" />
                         </DockPanel>
+
+                        <!-- Glossary attachment -->
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="용어집 첨부 (CSV)" FontSize="13" VerticalAlignment="Center" />
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="CSV 추가"
+                                       Appearance="Secondary"
+                                       Click="OnAttachGlossaryClick" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding AttachedGlossaryPaths}" Margin="0,0,0,10">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,2">
+                                        <ui:Button DockPanel.Dock="Right"
+                                                   Content="✕"
+                                                   Appearance="Secondary"
+                                                   Command="{Binding DataContext.RemoveAttachedGlossaryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                   CommandParameter="{Binding}" />
+                                        <TextBlock Text="{Binding}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Advanced translation options (all 06_FEATURE_MAPPING A-items; no watermark_output_mode / table_model) -->
+                        <Expander Header="고급 번역 옵션" Margin="0,0,0,14" IsExpanded="False">
+                            <StackPanel Margin="0,8,0,0">
+                                <CheckBox Content="자동 용어 추출" IsChecked="{Binding AutoExtractGlossary}" Margin="0,2" />
+                                <CheckBox Content="자동 추출 용어집 CSV 저장" IsChecked="{Binding SaveAutoExtractedGlossary}" Margin="0,2" />
+                                <CheckBox Content="번역된 페이지만 포함" IsChecked="{Binding OnlyIncludeTranslatedPage}" Margin="0,2" />
+                                <CheckBox Content="Dual 번역문 우선 배치" IsChecked="{Binding DualTranslateFirst}" Margin="0,2" />
+                                <CheckBox Content="Dual 페이지 교차 배치" IsChecked="{Binding UseAlternatingPagesDual}" Margin="0,2" />
+                                <CheckBox Content="표 텍스트 번역" IsChecked="{Binding TranslateTableText}" Margin="0,2" />
+                                <CheckBox Content="호환성 향상 (정리 생략·서식 비활성 자동 적용)" IsChecked="{Binding EnhanceCompatibility}" Margin="0,2" />
+                                <CheckBox Content="PDF 정리 생략 (skip_clean)" IsChecked="{Binding SkipClean}" Margin="0,2" />
+                                <CheckBox Content="서식 있는 텍스트 번역 비활성" IsChecked="{Binding DisableRichTextTranslate}" Margin="0,2" />
+                                <CheckBox Content="짧은 줄 분할 (split_short_lines)" IsChecked="{Binding SplitShortLines}" Margin="0,2" />
+                                <CheckBox Content="스캔 감지 생략" IsChecked="{Binding SkipScannedDetection}" Margin="0,2" />
+                                <CheckBox Content="OCR 우회 (ocr_workaround)" IsChecked="{Binding OcrWorkaround}" Margin="0,2" />
+                                <CheckBox Content="자동 OCR 우회" IsChecked="{Binding AutoEnableOcrWorkaround}" Margin="0,2" />
+                                <CheckBox Content="번역 캐시 무시 (ignore_cache)" IsChecked="{Binding IgnoreCache}" Margin="0,2" />
+                                <CheckBox Content="교차 줄번호 병합" IsChecked="{Binding MergeAlternatingLineNumbers}" Margin="0,2" />
+                                <CheckBox Content="비수식 선 제거" IsChecked="{Binding RemoveNonFormulaLines}" Margin="0,2" />
+                                <CheckBox Content="수식 오프셋 계산 생략" IsChecked="{Binding SkipFormulaOffsetCalculation}" Margin="0,2" />
+
+                                <TextBlock Text="최소 텍스트 길이 / 파트당 최대 페이지" FontSize="12" Margin="0,6,0,2" />
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:TextBox Grid.Column="0" PlaceholderText="min_text_length (5)" Text="{Binding MinTextLength, TargetNullValue=''}" />
+                                    <ui:TextBox Grid.Column="2" PlaceholderText="max_pages_per_part" Text="{Binding MaxPagesPerPart, TargetNullValue=''}" />
+                                </Grid>
+
+                                <TextBlock Text="주 글꼴 (primary_font_family)" FontSize="12" Margin="0,2" />
+                                <ui:TextBox Margin="0,0,0,6" PlaceholderText="예: serif / sans-serif / script" Text="{Binding PrimaryFontFamily, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <TextBlock Text="사용자 시스템 프롬프트" FontSize="12" Margin="0,2" />
+                                <ui:TextBox Margin="0,0,0,6" PlaceholderText="선택 입력" Text="{Binding CustomSystemPrompt, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <TextBlock Text="수식 글꼴 / 문자 패턴 (정규식)" FontSize="12" Margin="0,2" />
+                                <ui:TextBox Margin="0,0,0,4" PlaceholderText="formular_font_pattern" Text="{Binding FormularFontPattern, UpdateSourceTrigger=PropertyChanged}" />
+                                <ui:TextBox Margin="0,0,0,6" PlaceholderText="formular_char_pattern" Text="{Binding FormularCharPattern, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <TextBlock Text="레이아웃 임계값 (짧은줄 계수 / 비수식 IOU / 그림·표 보호)" FontSize="12" Margin="0,2" />
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:TextBox Grid.Column="0" Text="{Binding ShortLineSplitFactor}" />
+                                    <ui:TextBox Grid.Column="2" Text="{Binding NonFormulaLineIouThreshold}" />
+                                    <ui:TextBox Grid.Column="4" Text="{Binding FigureTableProtectionThreshold}" />
+                                </Grid>
+
+                                <TextBlock Text="레이아웃 RPC (rpc_doclayout)" FontSize="12" Margin="0,2" />
+                                <ui:TextBox Margin="0,0,0,4" PlaceholderText="선택 (예: host:port)" Text="{Binding RpcDoclayout, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Expander>
 
                         <ui:Button Content="번역 시작"
                                    Appearance="Primary"

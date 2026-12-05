@@ -53,6 +53,52 @@ public sealed partial class TranslateViewModel : ObservableObject
 
     public ObservableCollection<DocumentItemViewModel> Documents { get; } = new();
     public ObservableCollection<string> LastOutputPaths { get; } = new();
+    public ObservableCollection<string> AttachedGlossaryPaths { get; } = new();
+    public ObservableCollection<ProviderProfile> SavedProfiles { get; } = new();
+
+    [ObservableProperty]
+    private ProviderProfile? _selectedSavedProfile;
+
+    // Advanced options (06_FEATURE_MAPPING.md A-items; watermark_output_mode F-03 & table_model F-04 excluded)
+    [ObservableProperty] private bool _autoExtractGlossary = true;
+    [ObservableProperty] private bool _saveAutoExtractedGlossary;
+    [ObservableProperty] private bool _onlyIncludeTranslatedPage;
+    [ObservableProperty] private bool _dualTranslateFirst;
+    [ObservableProperty] private bool _useAlternatingPagesDual;
+    [ObservableProperty] private string _customSystemPrompt = string.Empty;
+    [ObservableProperty] private int? _minTextLength = 5;
+    [ObservableProperty] private string _rpcDoclayout = string.Empty;
+    [ObservableProperty] private string _primaryFontFamily = string.Empty;
+    [ObservableProperty] private bool _skipClean;
+    [ObservableProperty] private bool _disableRichTextTranslate;
+    [ObservableProperty] private bool _enhanceCompatibility;
+    [ObservableProperty] private bool _splitShortLines;
+    [ObservableProperty] private double _shortLineSplitFactor = 0.8;
+    [ObservableProperty] private bool _translateTableText = true;
+    [ObservableProperty] private bool _skipScannedDetection;
+    [ObservableProperty] private bool _ocrWorkaround;
+    [ObservableProperty] private bool _autoEnableOcrWorkaround;
+    [ObservableProperty] private int? _maxPagesPerPart;
+    [ObservableProperty] private string _formularFontPattern = string.Empty;
+    [ObservableProperty] private string _formularCharPattern = string.Empty;
+    [ObservableProperty] private bool _ignoreCache;
+    [ObservableProperty] private bool _mergeAlternatingLineNumbers = true;
+    [ObservableProperty] private bool _removeNonFormulaLines = true;
+    [ObservableProperty] private double _nonFormulaLineIouThreshold = 0.9;
+    [ObservableProperty] private double _figureTableProtectionThreshold = 0.9;
+    [ObservableProperty] private bool _skipFormulaOffsetCalculation;
+    [ObservableProperty] private int _qps = 4;
+    [ObservableProperty] private int? _poolMaxWorkers;
+
+    partial void OnEnhanceCompatibilityChanged(bool value)
+    {
+        // Upstream pdf2zh_next/gui.py linked checkbox behavior: enabling enhance_compatibility forces skip_clean & disable_rich_text_translate.
+        if (value)
+        {
+            SkipClean = true;
+            DisableRichTextTranslate = true;
+        }
+    }
 
     public IReadOnlyList<LanguageChoice> Languages { get; } = new[]
     {
@@ -180,6 +226,8 @@ public sealed partial class TranslateViewModel : ObservableObject
         _outputFolder = settingsService.Current.Translation.OutputFolder;
         _langIn = settingsService.Current.Translation.DefaultLangIn;
         _langOut = settingsService.Current.Translation.DefaultLangOut;
+        SyncFromSettings();
+        _settingsService.SettingsChanged += _ => SyncFromSettings();
 
         if (!IsEngineAvailable)
         {
@@ -204,6 +252,37 @@ public sealed partial class TranslateViewModel : ObservableObject
     public void SyncOutputFolderFromSettings()
     {
         OutputFolder = _settingsService.Current.Translation.OutputFolder;
+    }
+
+    public void SyncFromSettings()
+    {
+        AppSettings cur = _settingsService.Current;
+        SavedProfiles.Clear();
+        foreach (ProviderProfile p in cur.Providers)
+        {
+            SavedProfiles.Add(p);
+        }
+        if (SelectedSavedProfile is null || !SavedProfiles.Any(p => p.Id == SelectedSavedProfile.Id))
+        {
+            SelectedSavedProfile = SavedProfiles.FirstOrDefault(p => p.Id == cur.Translation.DefaultProviderProfileId)
+                ?? SavedProfiles.FirstOrDefault();
+        }
+    }
+
+    public void AttachGlossary(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        string full = NormalizePathSafe(filePath);
+        if (!AttachedGlossaryPaths.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+        {
+            AttachedGlossaryPaths.Add(full);
+        }
+    }
+
+    [RelayCommand]
+    private void RemoveAttachedGlossary(string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path)) AttachedGlossaryPaths.Remove(path);
     }
 
     private void OnQueueJobChanged(TranslationJobSnapshot _)
@@ -424,17 +503,63 @@ public sealed partial class TranslateViewModel : ObservableObject
             IsEnqueueing = true;
             try
             {
-                var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
+                TranslationProviderConfig providerCfg;
+                string providerDisplayName;
+                if (SelectedSavedProfile is not null &&
+                    string.Equals(SelectedSavedProfile.EngineType, SelectedProvider.EngineType, StringComparison.OrdinalIgnoreCase))
                 {
-                    secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+                    var mergedRefs = new Dictionary<string, string>(SelectedSavedProfile.SecretRefs, StringComparer.Ordinal);
+                    if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName) &&
+                        !mergedRefs.ContainsKey(SelectedProvider.SecretFieldName))
+                    {
+                        mergedRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+                    }
+                    providerCfg = new TranslationProviderConfig(
+                        SelectedSavedProfile.Id,
+                        SelectedSavedProfile.EngineType,
+                        new Dictionary<string, JsonElement>(SelectedSavedProfile.Fields, StringComparer.Ordinal),
+                        mergedRefs);
+                    providerDisplayName = SelectedSavedProfile.DisplayName;
+                }
+                else
+                {
+                    var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
+                    if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
+                    {
+                        secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
+                    }
+                    providerCfg = new TranslationProviderConfig(
+                        SettingsService.DefaultSiliconFlowProfileId,
+                        SelectedProvider.EngineType,
+                        new Dictionary<string, JsonElement>(),
+                        secretRefs);
+                    providerDisplayName = SelectedProvider.DisplayName;
                 }
 
-                var providerCfg = new TranslationProviderConfig(
-                    SettingsService.DefaultSiliconFlowProfileId,
-                    SelectedProvider.EngineType,
-                    new Dictionary<string, JsonElement>(),
-                    secretRefs);
+                // Resolve optional dedicated term-extraction provider snapshot from settings (if configured)
+                TranslationProviderConfig? termProviderCfg = null;
+                if (_settingsService.Current.Translation.TermProviderProfileId is Guid termId)
+                {
+                    ProviderProfile? termProf = _settingsService.Current.Providers.FirstOrDefault(p => p.Id == termId);
+                    if (termProf is not null)
+                    {
+                        termProviderCfg = new TranslationProviderConfig(
+                            termProf.Id,
+                            termProf.EngineType,
+                            new Dictionary<string, JsonElement>(termProf.Fields, StringComparer.Ordinal),
+                            new Dictionary<string, string>(termProf.SecretRefs, StringComparer.Ordinal),
+                            QpsOverride: _settingsService.Current.Translation.TermQps,
+                            PoolMaxWorkersOverride: _settingsService.Current.Translation.TermPoolMaxWorkers);
+                    }
+                }
+
+                // Validate attached glossaries exist before enqueuing
+                string? glossaryErr = GlossaryService.ValidateAttachedPathsExist(options.GlossaryPaths);
+                if (!string.IsNullOrEmpty(glossaryErr))
+                {
+                    SetError(glossaryErr);
+                    return;
+                }
 
                 var activeOrQueuedPaths = new HashSet<string>(
                     _queueService.GetSnapshots()
@@ -461,7 +586,8 @@ public sealed partial class TranslateViewModel : ObservableObject
                         OutputFolder: OutputFolder,
                         Options: options,
                         Provider: providerCfg,
-                        ProviderDisplayName: SelectedProvider.DisplayName), CancellationToken.None);
+                        ProviderDisplayName: providerDisplayName,
+                        TermProvider: termProviderCfg), CancellationToken.None);
                     enqueued++;
                 }
 
@@ -621,7 +747,7 @@ public sealed partial class TranslateViewModel : ObservableObject
         catch { return path; }
     }
 
-    private TranslationOptions BuildCurrentOptions()
+    public TranslationOptions BuildCurrentOptions()
     {
         PageRangeParseResult parsedPages = PageRangeParser.Parse(Pages, Documents.Count > 0 ? Documents[0].PageCount : null);
         return new TranslationOptions
@@ -631,7 +757,36 @@ public sealed partial class TranslateViewModel : ObservableObject
             Pages = parsedPages.IsValid ? parsedPages.Normalized : Pages,
             OutputMono = OutputMono,
             OutputDual = OutputDual,
-            Qps = 4
+            DualTranslateFirst = DualTranslateFirst,
+            UseAlternatingPagesDual = UseAlternatingPagesDual,
+            Qps = Math.Max(1, Qps),
+            PoolMaxWorkers = PoolMaxWorkers,
+            IgnoreCache = IgnoreCache,
+            CustomSystemPrompt = string.IsNullOrWhiteSpace(CustomSystemPrompt) ? null : CustomSystemPrompt.Trim(),
+            GlossaryPaths = AttachedGlossaryPaths.ToList(),
+            AutoExtractGlossary = AutoExtractGlossary,
+            SaveAutoExtractedGlossary = SaveAutoExtractedGlossary,
+            MinTextLength = MinTextLength,
+            PrimaryFontFamily = string.IsNullOrWhiteSpace(PrimaryFontFamily) ? null : PrimaryFontFamily.Trim(),
+            OnlyIncludeTranslatedPage = OnlyIncludeTranslatedPage,
+            MaxPagesPerPart = MaxPagesPerPart,
+            TranslateTableText = TranslateTableText,
+            SkipScannedDetection = SkipScannedDetection ? true : null,
+            OcrWorkaround = OcrWorkaround ? true : null,
+            AutoEnableOcrWorkaround = AutoEnableOcrWorkaround ? true : null,
+            EnhanceCompatibility = EnhanceCompatibility,
+            SkipClean = SkipClean,
+            DisableRichTextTranslate = DisableRichTextTranslate,
+            SplitShortLines = SplitShortLines,
+            ShortLineSplitFactor = SplitShortLines ? ShortLineSplitFactor : null,
+            FormularFontPattern = string.IsNullOrWhiteSpace(FormularFontPattern) ? null : FormularFontPattern.Trim(),
+            FormularCharPattern = string.IsNullOrWhiteSpace(FormularCharPattern) ? null : FormularCharPattern.Trim(),
+            MergeAlternatingLineNumbers = MergeAlternatingLineNumbers,
+            RemoveNonFormulaLines = RemoveNonFormulaLines,
+            NonFormulaLineIouThreshold = NonFormulaLineIouThreshold,
+            FigureTableProtectionThreshold = FigureTableProtectionThreshold,
+            SkipFormulaOffsetCalculation = SkipFormulaOffsetCalculation,
+            RpcDoclayout = string.IsNullOrWhiteSpace(RpcDoclayout) ? null : RpcDoclayout.Trim()
         };
     }
 

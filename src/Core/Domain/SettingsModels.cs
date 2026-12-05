@@ -29,6 +29,9 @@ public sealed record TranslationDefaults
     public string DefaultLangIn { get; init; } = "en";
     public string DefaultLangOut { get; init; } = "ko";
     public Guid? DefaultProviderProfileId { get; init; }
+    public Guid? TermProviderProfileId { get; init; }
+    public int? TermQps { get; init; }
+    public int? TermPoolMaxWorkers { get; init; }
     public TranslationOptions DefaultOptions { get; init; } = new();
     public string OutputFolder { get; init; } = string.Empty;
     public OutputNamingPolicy OutputNaming { get; init; } = OutputNamingPolicy.EngineDefault;

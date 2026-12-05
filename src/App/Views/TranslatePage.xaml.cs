@@ -88,6 +88,23 @@ public partial class TranslatePage : Page
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_viewModel.OutputFolder}\"") { UseShellExecute = true });
     }
 
+    private void OnAttachGlossaryClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "첨부할 용어집 CSV 선택",
+            Filter = "CSV 파일 (*.csv)|*.csv",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            foreach (string file in dialog.FileNames)
+            {
+                _viewModel.AttachGlossary(file);
+            }
+        }
+    }
+
     private void OnOpenInViewerClick(object sender, RoutedEventArgs e)
     {
         if (Window.GetWindow(this) is not MainWindow main) return;
