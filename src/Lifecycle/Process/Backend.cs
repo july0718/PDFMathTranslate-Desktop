@@ -26,7 +26,7 @@ public sealed class Backend : IDisposable
     private readonly string exePath;
     private readonly string logDir;
     private readonly object gate = new object();
-    private ServerJob job;
+    private JobObjectProcess job;
     private bool disposed;
 
     public Backend(string exePath, string logDir) : this(exePath, logDir, DefaultPort) { }
@@ -257,7 +257,19 @@ public sealed class Backend : IDisposable
             LastServerLog = Path.Combine(logDir, "server-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") +
                 "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".log");
             if (job != null) { job.Dispose(); job = null; }
-            job = ServerJob.Start(exePath, "--gui --server-port " + port, LastServerLog);
+            var envOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "BROWSER", "\"./runtime/pythonw.exe\" -c pass %s" },
+                { "PYTHONUNBUFFERED", "1" },
+                { "PYTHONIOENCODING", "utf-8" }
+            };
+            job = JobObjectProcess.StartToLogFile(
+                exePath,
+                "--gui --server-port " + port,
+                Path.GetDirectoryName(exePath),
+                LastServerLog,
+                envOverrides,
+                killOnJobClose: false);
         }
     }
 
@@ -279,138 +291,5 @@ public sealed class Backend : IDisposable
             disposed = true;
             if (job != null) { job.Dispose(); job = null; }
         }
-    }
-
-    // A private, unnamed Windows Job is populated before the backend's first
-    // instruction runs. Closing the handle detaches; only explicit Stop kills
-    // its members. No process is ever killed by PID, executable name, or port.
-    private sealed class ServerJob : IDisposable
-    {
-        private const uint CreateSuspended = 0x00000004;
-        private const uint CreateUnicodeEnvironment = 0x00000400;
-        private const uint CreateNoWindow = 0x08000000;
-        private const int UseShowWindowAndStdHandles = 0x00000101;
-        private readonly SafeFileHandle handle;
-        private ServerJob(SafeFileHandle handle) { this.handle = handle; }
-        public bool IsRunning
-        {
-            get
-            {
-                JobAccounting data;
-                if (!QueryInformationJobObject(handle, 1, out data, Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero))
-                    throw new Win32Exception();
-                return data.ActiveProcesses != 0;
-            }
-        }
-        public void Stop()
-        {
-            if (IsRunning && !TerminateJobObject(handle, 0)) throw new Win32Exception();
-        }
-        public void Dispose() { handle.Dispose(); }
-
-        public static ServerJob Start(string exe, string args, string log)
-        {
-            string cwd = Path.GetDirectoryName(exe);
-            var job = CreateJobObject(IntPtr.Zero, null);
-            if (job.IsInvalid) { job.Dispose(); throw new Win32Exception(); }
-            try
-            {
-                var sa = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), Inherit = 1 };
-                using (var input = CreateFile("NUL", 0x80000000, 3, ref sa, 3, 0, IntPtr.Zero))
-                using (var output = new FileStream(log, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Inheritable))
-                {
-                    if (input.IsInvalid) throw new Win32Exception();
-                    var header = Encoding.UTF8.GetBytes(DateTime.Now.ToString("s") + " | " + exe + " " + args + Environment.NewLine);
-                    output.Write(header, 0, header.Length);
-                    output.Flush();
-                    var info = new Startup { Size = Marshal.SizeOf(typeof(Startup)), Flags = UseShowWindowAndStdHandles,
-                        Input = input.DangerousGetHandle(), Output = output.SafeFileHandle.DangerousGetHandle(),
-                        Error = output.SafeFileHandle.DangerousGetHandle() };
-                    NativeProcess child;
-                    // Invoke the exact executable without cmd.exe. Gradio asks
-                    // webbrowser.open() to launch a browser; its child-only BROWSER
-                    // handler returns success without opening an extra tab.
-                    IntPtr environment = EnvironmentBlock();
-                    try
-                    {
-                        if (!CreateProcess(exe, new StringBuilder("\"" + exe + "\" " + args),
-                            IntPtr.Zero, IntPtr.Zero, true, CreateNoWindow | CreateUnicodeEnvironment | CreateSuspended,
-                            environment, cwd, ref info, out child))
-                            throw new Win32Exception();
-                    }
-                    finally { Marshal.FreeHGlobal(environment); }
-                    using (var process = new SafeFileHandle(child.Process, true))
-                    using (var thread = new SafeFileHandle(child.Thread, true))
-                    {
-                        try
-                        {
-                            if (!AssignProcessToJobObject(job, process)) throw new Win32Exception();
-                            if (ResumeThread(thread) == UInt32.MaxValue) throw new Win32Exception();
-                        }
-                        catch
-                        {
-                            // The primary thread is still suspended on this path.
-                            TerminateProcess(process, 1);
-                            throw;
-                        }
-                    }
-                }
-                return new ServerJob(job);
-            }
-            catch { job.Dispose(); throw; }
-        }
-
-        private static IntPtr EnvironmentBlock()
-        {
-            var vars = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (DictionaryEntry pair in Environment.GetEnvironmentVariables())
-                vars[(string)pair.Key] = (string)pair.Value;
-            vars["BROWSER"] = "\"./runtime/pythonw.exe\" -c pass %s";
-            vars["PYTHONUNBUFFERED"] = "1";
-            vars["PYTHONIOENCODING"] = "utf-8";
-            var block = new StringBuilder();
-            foreach (var pair in vars) block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
-            // StringToHGlobalUni adds the second terminating NUL.
-            return Marshal.StringToHGlobalUni(block.ToString());
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct JobAccounting
-        {
-            public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
-            public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
-        }
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct Startup
-        {
-            public int Size;
-            public IntPtr Reserved, Desktop, Title;
-            public int X, Y, Width, Height, XChars, YChars, Fill, Flags;
-            public short ShowWindow, ReservedSize;
-            public IntPtr ReservedBytes, Input, Output, Error;
-        }
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NativeProcess { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
-        [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
-        private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
-        [DllImport("kernel32", SetLastError=true)]
-        private static extern bool QueryInformationJobObject(SafeFileHandle job, int type, out JobAccounting data, int size, IntPtr returned);
-        [DllImport("kernel32", SetLastError=true)]
-        private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeFileHandle process);
-        [DllImport("kernel32", SetLastError=true)]
-        private static extern bool TerminateJobObject(SafeFileHandle job, uint code);
-        [DllImport("kernel32", SetLastError=true)]
-        private static extern uint ResumeThread(SafeFileHandle thread);
-        [DllImport("kernel32", SetLastError=true)]
-        private static extern bool TerminateProcess(SafeFileHandle process, uint code);
-        [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
-        private static extern SafeFileHandle CreateFile(string path, uint access, uint share, ref SecurityAttributes sa,
-            uint creation, uint flags, IntPtr template);
-        [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
-        private static extern bool CreateProcess(string application, StringBuilder args, IntPtr processAttributes,
-            IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment,
-            string cwd, ref Startup startup, out NativeProcess process);
     }
 }

@@ -26,6 +26,7 @@ try {
         (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Process\JobObjectProcess.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs')
     if ($LASTEXITCODE -ne 0) { throw "AppUpdateTests compile failed ($LASTEXITCODE)" }
 

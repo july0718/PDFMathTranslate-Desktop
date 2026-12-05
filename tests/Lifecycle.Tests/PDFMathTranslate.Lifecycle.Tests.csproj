@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
     <AssemblyName>PDFMathTranslate.Lifecycle.Tests</AssemblyName>
     <RootNamespace>PDFMathTranslate.Lifecycle.Tests</RootNamespace>
     <Nullable>enable</Nullable>
@@ -9,6 +9,11 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Runtime" />
+    <Reference Include="System.Threading.Tasks" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Lifecycle\PDFMathTranslate.Lifecycle.csproj" />

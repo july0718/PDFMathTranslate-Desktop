@@ -99,6 +99,7 @@ using System.Reflection;
             (Join-Path $repoRoot 'src\Lifecycle\Maintenance\MaintenanceCore.cs') `
             (Join-Path $repoRoot 'src\Lifecycle.WinForms\MaintenanceDialog.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Process\JobObjectProcess.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs')
