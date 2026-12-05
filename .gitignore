@@ -31,3 +31,6 @@ Thumbs.db
 .vs/
 .vscode/
 .idea/
+
+# Local-only AI handoff prompt (not published)
+docs/design/v2.0.0/phase0/NEON_HANDOFF_PROMPT.md
