@@ -23,6 +23,8 @@ config.v3.toml
 tests/out/
 tests/tmp/
 *.tmp
+__pycache__/
+*.pyc
 pmt-setup-*
 desktop-install.json
 desktop-ui-state.json
