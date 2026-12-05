@@ -1,0 +1,262 @@
+<Page x:Class="PDFMathTranslate.App.Views.TranslatePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="문서 번역"
+      AllowDrop="True"
+      Drop="OnFileDrop"
+      DragOver="OnFileDragOver">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:InfoBar Grid.Row="0"
+                    Margin="0,0,0,12"
+                    Severity="Error"
+                    IsOpen="{Binding HasError}"
+                    Title="오류"
+                    Message="{Binding ErrorMessage}" />
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.4*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="1*" MinWidth="320" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left column: Drop zone, Document list, Progress, Outputs -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        Padding="20"
+                        CornerRadius="8"
+                        BorderThickness="1.5"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="PDF 파일을 여기로 끌어 놓거나 [파일 추가]를 클릭하세요"
+                                   FontSize="14"
+                                   HorizontalAlignment="Center" />
+                        <ui:Button Content="파일 추가"
+                                   Margin="0,12,0,0"
+                                   HorizontalAlignment="Center"
+                                   Appearance="Primary"
+                                   AutomationProperties.Name="PDF 파일 추가"
+                                   Click="OnAddFilesClick" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1"
+                        Margin="0,12,0,0"
+                        Padding="12"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="추가된 문서"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="모두 제거"
+                                       Appearance="Secondary"
+                                       Command="{Binding ClearDocumentsCommand}" />
+                        </DockPanel>
+                        <ListView ItemsSource="{Binding Documents}" BorderThickness="0">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="Medium" />
+                                            <TextBlock Text="{Binding WarningMessage}" FontSize="12" Foreground="DarkOrange" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding PageCountDisplay}" Margin="12,0" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding FileSizeDisplay}" Margin="12,0" VerticalAlignment="Center" />
+                                        <ui:Button Grid.Column="3"
+                                                   Content="제거"
+                                                   Appearance="Secondary"
+                                                   Command="{Binding DataContext.RemoveDocumentCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                                   CommandParameter="{Binding}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </DockPanel>
+                </Border>
+
+                <!-- Progress Card: Stage name + percentage ONLY (no "page n", no pause/resume) -->
+                <Border Grid.Row="2"
+                        Margin="0,12,0,0"
+                        Padding="14"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock Text="{Binding ProgressStageDisplay}"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding ProgressOverall, StringFormat={}{0:F1}%}"
+                                       FontSize="14"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ProgressBar Margin="0,8,0,0"
+                                     Height="8"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding ProgressOverall}" />
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock Text="{Binding StatusMessage}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap" />
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="취소"
+                                       Appearance="Danger"
+                                       Visibility="{Binding IsTranslating, Converter={StaticResource BoolToVis}}"
+                                       Command="{Binding CancelTranslationCommand}" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Output files -->
+                <Border Grid.Row="3"
+                        Margin="0,12,0,0"
+                        Padding="12"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock Text="번역 결과" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="출력 폴더 열기"
+                                       Appearance="Secondary"
+                                       Click="OnOpenOutputFolderClick" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding LastOutputPaths}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" FontSize="12" Margin="0,2" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- Right column: Translation settings (no watermark, no table_model) -->
+            <Border Grid.Column="2"
+                    Padding="16"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="번역 설정" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
+
+                        <TextBlock Text="원문 언어" FontSize="13" Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0"
+                                      ItemsSource="{Binding Languages}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Code"
+                                      SelectedValue="{Binding LangIn}" />
+                            <ui:Button Grid.Column="1"
+                                       Margin="6,0,0,0"
+                                       Content="⇄"
+                                       ToolTip="언어 교체"
+                                       AutomationProperties.Name="언어 교체"
+                                       Command="{Binding SwapLanguagesCommand}" />
+                        </Grid>
+
+                        <TextBlock Text="번역 언어" FontSize="13" Margin="0,0,0,4" />
+                        <ComboBox Margin="0,0,0,12"
+                                  ItemsSource="{Binding Languages}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Code"
+                                  SelectedValue="{Binding LangOut}" />
+
+                        <TextBlock Text="번역 서비스" FontSize="13" Margin="0,0,0,4" />
+                        <ComboBox Margin="0,0,0,10"
+                                  ItemsSource="{Binding Providers}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedItem="{Binding SelectedProvider}" />
+
+                        <!-- API Key (DPAPI protected, only shown when selected provider requires a key) -->
+                        <StackPanel Visibility="{Binding IsApiKeyRequired, Converter={StaticResource BoolToVis}}"
+                                    Margin="0,0,0,12">
+                            <TextBlock Text="API 키 (DPAPI 암호화 저장)" FontSize="13" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding SavedApiKeyMask, StringFormat=저장된 키: {0}}"
+                                       FontSize="12"
+                                       Opacity="0.75"
+                                       Margin="0,0,0,4"
+                                       Visibility="{Binding HasSavedApiKey, Converter={StaticResource BoolToVis}}" />
+                            <DockPanel>
+                                <ui:Button DockPanel.Dock="Right"
+                                           Margin="6,0,0,0"
+                                           Content="키 저장"
+                                           Command="{Binding SaveApiKeyCommand}" />
+                                <ui:PasswordBox Password="{Binding ApiKeyInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                PlaceholderText="API 키 입력" />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <TextBlock Text="출력 형식" FontSize="13" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <CheckBox Content="단일 번역본 (Mono)" IsChecked="{Binding OutputMono}" Margin="0,0,16,0" />
+                            <CheckBox Content="원문·번역 대조본 (Dual)" IsChecked="{Binding OutputDual}" />
+                        </StackPanel>
+
+                        <TextBlock Text="페이지 범위 (선택, 예: 1-3, 5)" FontSize="13" Margin="0,0,0,4" />
+                        <ui:TextBox Margin="0,0,0,12"
+                                    PlaceholderText="비워두면 전체 번역"
+                                    Text="{Binding Pages, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBlock Text="저장 폴더" FontSize="13" Margin="0,0,0,4" />
+                        <DockPanel Margin="0,0,0,16">
+                            <ui:Button DockPanel.Dock="Right"
+                                       Margin="6,0,0,0"
+                                       Content="찾아보기"
+                                       Click="OnBrowseOutputFolderClick" />
+                            <ui:TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" />
+                        </DockPanel>
+
+                        <ui:Button Content="번역 시작"
+                                   Appearance="Primary"
+                                   HorizontalAlignment="Stretch"
+                                   Height="40"
+                                   FontSize="14"
+                                   AutomationProperties.Name="번역 시작"
+                                   Command="{Binding StartTranslationCommand}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>

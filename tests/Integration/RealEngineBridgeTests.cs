@@ -246,6 +246,13 @@ public sealed class RealEngineBridgeTests
             Assert.True(File.Exists(resultEv.Result.DualPath), "Dual PDF missing");
             Assert.True(new FileInfo(resultEv.Result.MonoPath!).Length > 0);
             Assert.True(new FileInfo(resultEv.Result.DualPath!).Length > 0);
+
+            // Phase 3 condition #4: verify PdfInspector on real engine-generated dual PDF (never throws or blocks)
+            var inspector = new PDFMathTranslate.Infrastructure.Files.PdfInspector();
+            PdfDocumentInfo dualInfo = await inspector.InspectAsync(resultEv.Result.DualPath!, CancellationToken.None);
+            _output.WriteLine($"PdfInspector on real dual PDF: valid={dualInfo.IsValidPdfHeader}, pages={dualInfo.PageCount?.ToString() ?? "unknown"}, encrypted={dualInfo.IsLikelyEncrypted}");
+            Assert.True(dualInfo.IsValidPdfHeader);
+
             Assert.Equal(0, CountLingeringEnginePythons(engineDir));
         }
         finally

@@ -5,15 +5,23 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PDFMathTranslate.App.ViewModels;
 using PDFMathTranslate.App.Views;
 using PDFMathTranslate.Core.Abstractions;
+using PDFMathTranslate.Core.Domain;
+using PDFMathTranslate.Core.Services;
 using PDFMathTranslate.Infrastructure;
+using PDFMathTranslate.Infrastructure.Backend;
+using PDFMathTranslate.Infrastructure.Files;
 using PDFMathTranslate.Infrastructure.Logging;
+using PDFMathTranslate.Infrastructure.Persistence;
+using Wpf.Ui.Abstractions;
 
 namespace PDFMathTranslate.App;
 
 /// <summary>
-/// Application composition root: DI host, file logging, and install-path-hashed single-instance mutex.
+/// Application composition root: DI host, file logging, userdata/engine resolution,
+/// and install-path-hashed single-instance mutex.
 /// </summary>
 public sealed class Bootstrapper : IAsyncDisposable
 {
@@ -26,6 +34,7 @@ public sealed class Bootstrapper : IAsyncDisposable
     public string AppVersion { get; }
     public string SingleInstanceMutexName { get; }
     public string? ProbeShellOutputPath { get; }
+    public bool IsFirstRun { get; }
 
     private Bootstrapper(
         IHost host,
@@ -33,7 +42,8 @@ public sealed class Bootstrapper : IAsyncDisposable
         string userDataRoot,
         string appVersion,
         string singleInstanceMutexName,
-        string? probeShellOutputPath)
+        string? probeShellOutputPath,
+        bool isFirstRun)
     {
         _host = host;
         InstallRoot = installRoot;
@@ -41,6 +51,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         AppVersion = appVersion;
         SingleInstanceMutexName = singleInstanceMutexName;
         ProbeShellOutputPath = probeShellOutputPath;
+        IsFirstRun = isFirstRun;
     }
 
     public static Bootstrapper Create(string[] args)
@@ -57,17 +68,62 @@ public sealed class Bootstrapper : IAsyncDisposable
 
         string mutexName = ComputeSingleInstanceMutexName(installRoot);
         string logDir = Path.Combine(userDataRoot, "logs");
+        string jobsWorkRoot = Path.Combine(userDataRoot, "jobs");
+        bool isFirstRun = !File.Exists(Path.Combine(userDataRoot, "settings.json"));
+
+        EngineDescriptor? engine = ResolveIsolatedEngine(installRoot);
+        string bridgeScriptPath = Path.Combine(AppContext.BaseDirectory, "backend", "pmt_bridge", "pmt_bridge.py");
 
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
-        builder.Logging.AddProvider(new AppFileLoggerProvider(logDir));
+        var redactor = new LogRedactor();
+        builder.Logging.AddProvider(new AppFileLoggerProvider(logDir, redactor));
 
+        builder.Services.AddSingleton(redactor);
         builder.Services.AddSingleton<IClock, SystemClock>();
-        builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot));
+        builder.Services.AddSingleton<IFileSystem, FileSystemService>();
+        builder.Services.AddSingleton<IPdfInspector, PdfInspector>();
+        builder.Services.AddSingleton<DocumentService>();
+        builder.Services.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore(userDataRoot));
+        builder.Services.AddSingleton<ISecretStore>(_ => new DpapiSecretStore(userDataRoot));
+        builder.Services.AddSingleton(sp => new SettingsService(sp.GetRequiredService<ISettingsStore>()));
+        builder.Services.AddSingleton<OutputMover>();
+        builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot, engine));
+        builder.Services.AddSingleton<ShellViewModel>();
+
+        ITranslationBackend? backend = null;
+        if (engine is not null && File.Exists(bridgeScriptPath))
+        {
+            string? bridgeHome = Environment.GetEnvironmentVariable("PMT_BRIDGE_HOME");
+            var bridgeOpts = new BridgeBackendOptions
+            {
+                BridgeScriptPath = bridgeScriptPath,
+                BridgeVersion = appVersion,
+                HomeDirectoryOverride = string.IsNullOrWhiteSpace(bridgeHome) ? null : Path.GetFullPath(bridgeHome)
+            };
+            backend = BackendFactory.Create(engine, bridgeOpts, redactor);
+        }
+
+        builder.Services.AddSingleton(sp =>
+        {
+            var mover = sp.GetRequiredService<OutputMover>();
+            return new TranslateViewModel(
+                sp.GetRequiredService<DocumentService>(),
+                sp.GetRequiredService<SettingsService>(),
+                sp.GetRequiredService<ISecretStore>(),
+                backend,
+                (res, outDir, policy) => mover.MoveResults(res, outDir, policy).FinalPaths,
+                sp.GetRequiredService<ShellViewModel>(),
+                jobsWorkRoot);
+        });
+
+        builder.Services.AddSingleton<INavigationViewPageProvider, DiNavigationViewPageProvider>();
+        builder.Services.AddSingleton<TranslatePage>();
+        builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 
         IHost host = builder.Build();
-        return new Bootstrapper(host, installRoot, userDataRoot, appVersion, mutexName, probeOut);
+        return new Bootstrapper(host, installRoot, userDataRoot, appVersion, mutexName, probeOut, isFirstRun);
     }
 
     public bool TryAcquireSingleInstance()
@@ -82,7 +138,12 @@ public sealed class Bootstrapper : IAsyncDisposable
         return true;
     }
 
-    public Task StartAsync(CancellationToken ct = default) => _host.StartAsync(ct);
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        await _host.StartAsync(ct);
+        var settingsService = _host.Services.GetRequiredService<SettingsService>();
+        await settingsService.LoadAsync(ct);
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -111,6 +172,42 @@ public sealed class Bootstrapper : IAsyncDisposable
         return $"Local\\PDFMathTranslateDesktop.App.{shortHash}";
     }
 
+    /// <summary>
+    /// Resolves the engine ONLY from explicit PMT_ENGINE_ROOT or the app's own installRoot\runtime.
+    /// Never falls back to %LOCALAPPDATA%\PDFMathTranslate-Desktop\.
+    /// </summary>
+    public static EngineDescriptor? ResolveIsolatedEngine(string installRoot)
+    {
+        string? envEngine = Environment.GetEnvironmentVariable("PMT_ENGINE_ROOT");
+        if (!string.IsNullOrWhiteSpace(envEngine))
+        {
+            string full = Path.GetFullPath(envEngine);
+            string py = Path.Combine(full, "runtime", "python.exe");
+            if (File.Exists(py))
+            {
+                string tag = Directory.GetParent(full)?.Name ?? "custom";
+                return new EngineDescriptor(tag, full, Path.Combine(full, "pdf2zh.exe"), py);
+            }
+            return null;
+        }
+
+        string versionsDir = Path.Combine(installRoot, "runtime", "versions");
+        if (Directory.Exists(versionsDir))
+        {
+            foreach (string verDir in Directory.EnumerateDirectories(versionsDir).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                string engineDir = Path.Combine(verDir, "pdf2zh");
+                string py = Path.Combine(engineDir, "runtime", "python.exe");
+                if (File.Exists(py))
+                {
+                    return new EngineDescriptor(Path.GetFileName(verDir), engineDir, Path.Combine(engineDir, "pdf2zh.exe"), py);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static string ResolveInstallRoot(string[] args)
     {
         string? fromArg = GetArgValue(args, "--install-root");
@@ -120,7 +217,6 @@ public sealed class Bootstrapper : IAsyncDisposable
         }
 
         string baseDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
-        // Standard v2 layout: <installRoot>\app\<ver>\PDFMathTranslate.App.exe
         DirectoryInfo? dir = new(baseDir);
         if (dir.Parent is { Name: "app" } appParent && appParent.Parent is not null)
         {
@@ -159,8 +255,15 @@ public sealed class Bootstrapper : IAsyncDisposable
     }
 }
 
+internal sealed class DiNavigationViewPageProvider : INavigationViewPageProvider
+{
+    private readonly IServiceProvider _services;
+    public DiNavigationViewPageProvider(IServiceProvider services) => _services = services;
+    public object? GetPage(Type pageType) => _services.GetService(pageType);
+}
+
 public sealed record ShellContext(
     string AppVersion,
     string InstallRoot,
     string UserDataRoot,
-    PDFMathTranslate.Core.Domain.EngineDescriptor? Engine = null);
+    EngineDescriptor? Engine = null);

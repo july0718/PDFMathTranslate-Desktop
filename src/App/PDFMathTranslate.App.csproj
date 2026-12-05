@@ -27,4 +27,11 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.Web.WebView2" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\backend\pmt_bridge\**\*.*"
+             Exclude="..\..\backend\pmt_bridge\**\__pycache__\**;..\..\backend\pmt_bridge\**\*.pyc"
+             Link="backend\pmt_bridge\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

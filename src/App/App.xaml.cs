@@ -65,6 +65,17 @@ public partial class App : Application
         }
 
         mainWindow.Show();
+
+        if (_bootstrapper.IsFirstRun && string.IsNullOrWhiteSpace(probeOut))
+        {
+            var wizard = new FirstRunWizard(
+                _bootstrapper.Services.GetRequiredService<ShellContext>(),
+                _bootstrapper.Services.GetRequiredService<PDFMathTranslate.Core.Services.SettingsService>())
+            {
+                Owner = mainWindow
+            };
+            wizard.ShowDialog();
+        }
     }
 
     protected override async void OnExit(ExitEventArgs e)

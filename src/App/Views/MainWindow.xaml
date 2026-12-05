@@ -31,7 +31,7 @@
                            OpenPaneLength="220">
             <ui:NavigationView.MenuItems>
                 <ui:NavigationViewItem Content="문서 번역"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:TranslatePage}"
                                        Icon="{ui:SymbolIcon Document24}" />
                 <ui:NavigationViewItem Content="작업 대기열"
                                        TargetPageType="{x:Type views:PlaceholderPage}"
@@ -67,13 +67,18 @@
                 BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource ControlElevationBorderBrush}">
             <DockPanel LastChildFill="False">
-                <TextBlock x:Name="EngineStatusText"
-                           DockPanel.Dock="Left"
-                           Text="엔진 상태: 초기화 중"
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding EngineStatusText}"
                            FontSize="12"
                            VerticalAlignment="Center" />
-                <TextBlock x:Name="AppVersionText"
-                           DockPanel.Dock="Right"
+                <TextBlock DockPanel.Dock="Left"
+                           Margin="16,0,0,0"
+                           Text="{Binding ActiveJobSummaryText}"
+                           FontSize="12"
+                           Opacity="0.85"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Right"
+                           Text="{Binding AppVersionText}"
                            FontSize="12"
                            VerticalAlignment="Center" />
             </DockPanel>
