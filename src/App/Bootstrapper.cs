@@ -159,4 +159,8 @@ public sealed class Bootstrapper : IAsyncDisposable
     }
 }
 
-public sealed record ShellContext(string AppVersion, string InstallRoot, string UserDataRoot);
+public sealed record ShellContext(
+    string AppVersion,
+    string InstallRoot,
+    string UserDataRoot,
+    PDFMathTranslate.Core.Domain.EngineDescriptor? Engine = null);
