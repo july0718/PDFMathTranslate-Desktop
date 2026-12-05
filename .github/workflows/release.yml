@@ -1,0 +1,74 @@
+name: Build, Test, and Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build PDFMathTranslate Desktop (x64)
+        shell: pwsh
+        run: .\scripts\Build.ps1
+
+      - name: Run Backend Integration Tests
+        shell: pwsh
+        run: .\tests\Run-BackendTests.ps1
+
+      - name: Run Installer Tests
+        shell: pwsh
+        run: .\tests\Test-Installer.ps1
+
+      - name: Package Release ZIP and SHA-256
+        shell: pwsh
+        run: .\scripts\Package.ps1
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDFMathTranslate-Desktop-win64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          body: |
+            ## PDFMathTranslate Desktop
+
+            An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) (`v2.10.2`) and [BabelDOC](https://github.com/funstory-ai/BabelDOC) (`v0.7.1`).
+
+            ### Quick Install
+            1. Download `PDFMathTranslate-Desktop-v1.0.0-win64.zip` and verify its SHA-256 checksum if desired.
+            2. Extract all files to a temporary folder.
+            3. Double-click `Install.cmd` (no administrator privileges required).
+            4. If no compatible local `pdf2zh` release is found, press **Enter (`D`)** to automatically download and verify (SHA-256) the official `v2.10.2` engine from GitHub.
+
+            ### Verification & Unverified Items (v1.0.0)
+            - **Verified:** Windows x64 build in CI/local, isolated backend lifecycle & Job Object ownership tests, isolated installer tests (existing engine reuse, ZIP install, path-traversal protection, auto-download with SHA-256 verification and failure handling).
+            - **Not yet verified:**
+              - Fresh (clean) Windows 10/11 PC/VM installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
+              - Automated re-execution of Korean-only (`*.mono.pdf`) smoke test against external free translation APIs.
+              - Automated UI restart test for `%USERPROFILE%\.config\pdf2zh\config.v3.toml` persistence (preserved by design).
+
+            ### License
+            Licensed under **AGPL-3.0**. See `LICENSE` and `THIRD_PARTY_NOTICES.md` inside the package.
+          files: |
+            dist/*.zip
+            dist/*.sha256

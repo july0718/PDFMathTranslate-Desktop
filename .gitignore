@@ -1,0 +1,33 @@
+# Build outputs and downloaded dependencies
+build/
+dist/
+vendor/
+*.exe
+*.dll
+*.pdb
+*.nupkg
+*.zip
+*.sha256
+
+# Logs, caches, and user data
+logs/
+*.log
+WebView2/
+config.v3.toml
+.config/
+*.pdf
+
+# Temporary and test artifacts
+tests/out/
+tests/tmp/
+*.tmp
+pmt-setup-*
+desktop-install.json
+desktop-ui-state.json
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+.idea/

@@ -1,0 +1,56 @@
+# Third-Party Notices
+
+**PDFMathTranslate Desktop** is an unofficial Windows desktop client that wraps and launches the official upstream PDFMathTranslate-next and BabelDOC engine. It does not modify upstream translation engine source code.
+
+---
+
+## 1. Bundled Components (Redistributed in the Desktop Package)
+
+### Microsoft Edge WebView2 SDK
+- **Version:** `1.0.3537.50`
+- **Files included in release package:**
+  - `Microsoft.Web.WebView2.Core.dll`
+  - `Microsoft.Web.WebView2.WinForms.dll`
+  - `WebView2Loader.dll`
+  - `WebView2-LICENSE.txt`
+- **Copyright:** Copyright (C) Microsoft Corporation. All rights reserved.
+- **License:** BSD-3-Clause (see `WebView2-LICENSE.txt` included alongside the binaries and [Microsoft.Web.WebView2 on NuGet](https://www.nuget.org/packages/Microsoft.Web.WebView2)).
+
+---
+
+## 2. Upstream Engine Downloaded During Installation (Not Bundled in Source or Standard Release ZIP)
+
+During installation, `Install.ps1` either reuses a local copy or downloads the official upstream Windows release directly from GitHub (`pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip`). These components remain governed by their respective upstream licenses:
+
+### PDFMathTranslate-next (`pdf2zh-next`)
+- **Version:** `2.10.2`
+- **Repository:** https://github.com/PDFMathTranslate-next/PDFMathTranslate-next
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0)
+
+### BabelDOC
+- **Version:** `0.7.1`
+- **Repository:** https://github.com/funstory-ai/BabelDOC
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0)
+
+### Notable Python Dependencies in Upstream Distribution
+- **PyMuPDF (`pymupdf`)** — AGPL-3.0 (or commercial license from Artifex Software)
+- **Gradio (`gradio`)** — Apache-2.0
+- **FastAPI (`fastapi`)** — MIT
+- **ONNX Runtime (`onnxruntime`)** — MIT
+- **OpenCV (`opencv-python-headless`)** — Apache-2.0
+- **NumPy (`numpy`)**, **SciPy / scikit-image**, **httpx**, **Pydantic**, **Rich**, **tiktoken** — BSD / MIT / Apache-2.0 (see `site-packages/*.dist-info` in the installed runtime for full license texts)
+- **Python 3.13 Runtime & PyStand** — PSF License / MIT
+
+### Document Layout Model & Offline Assets in Upstream `with-assets` Distribution
+- **DocLayout-YOLO (`doclayout_yolo_docstructbench_imgsz1024.onnx`)** — AGPL-3.0 (upstream DocLayout-YOLO project)
+- **Bundled Fonts (`offline_assets_*.zip`)** — Including Source Han Sans / Source Han Serif (Adobe/Google, SIL OFL 1.1), Noto Sans / Noto Serif / GoNotoKurrent (SIL OFL 1.1), LXGW WenKai (SIL OFL 1.1), Klee One (SIL OFL 1.1), and MaruBuri (Naver, SIL OFL 1.1).
+- **Adobe CMap resources** — BSD-3-Clause
+- **Microsoft Visual C++ Redistributable** — Optional runtime installers included inside upstream release archives are subject to Microsoft Software License Terms.
+
+---
+
+## 3. Runtime Prerequisite (Installed Separately by User / OS)
+
+### Microsoft Edge WebView2 Runtime
+- Pre-installed on Windows 11 and most updated Windows 10 systems.
+- Official download: https://developer.microsoft.com/en-us/microsoft-edge/webview2/
