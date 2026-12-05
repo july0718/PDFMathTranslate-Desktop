@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PDFMathTranslate.Core.Abstractions;
 using PDFMathTranslate.Core.Domain;
@@ -265,6 +267,226 @@ for i in range(1, 50000):
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             lock (_messages) { _messages.Add(formatter(state, exception)); }
+        }
+    }
+
+    private sealed class RecordingBackend : ITranslationBackend
+    {
+        public TranslationRequest? CapturedRequest { get; private set; }
+        public int StartCallCount { get; private set; }
+        public EngineDescriptor Engine { get; } = new("v2.10.2-fake", @"C:\fake", @"C:\fake\pdf2zh.exe", @"C:\fake\python.exe");
+
+        public Task<BackendCapabilities> GetCapabilitiesAsync(bool refresh, CancellationToken ct) => throw new NotImplementedException();
+        public Task<EngineHealthStatus> CheckHealthAsync(CancellationToken ct) => throw new NotImplementedException();
+        public Task<ProviderSchema> DescribeProvidersAsync(CancellationToken ct) => throw new NotImplementedException();
+        public Task<LegacyConfigImport> ImportLegacyConfigAsync(string tomlPath, CancellationToken ct) => throw new NotImplementedException();
+
+        public Task<ITranslationSession> StartTranslationAsync(TranslationRequest request, CancellationToken ct)
+        {
+            StartCallCount++;
+            CapturedRequest = request;
+            return Task.FromResult<ITranslationSession>(new InstantSession(request));
+        }
+
+        private sealed class InstantSession : ITranslationSession
+        {
+            private readonly TranslationRequest _req;
+            public string JobId => _req.JobId;
+            public InstantSession(TranslationRequest req) => _req = req;
+
+            public async IAsyncEnumerable<BackendEvent> ReadEventsAsync([EnumeratorCancellation] CancellationToken ct)
+            {
+                yield return new ProgressEvent(new TranslationProgress("Translate Paragraphs", 1, 1, 1, 1, 50.0, 1, 1, DateTimeOffset.UtcNow));
+                string monoPath = Path.Combine(_req.WorkDir, "retried.ko.mono.pdf");
+                Directory.CreateDirectory(_req.WorkDir);
+                await File.WriteAllTextAsync(monoPath, "%PDF-1.4\n%%EOF\n", Encoding.ASCII, ct);
+                yield return new ResultEvent(new TranslationResult(monoPath, null, null, null, null, 0.5, null, null));
+                yield return new ExitedEvent(0, false);
+            }
+
+            public Task RequestCancelAsync(TimeSpan grace, CancellationToken ct) => Task.CompletedTask;
+            public Task<int> WaitForExitAsync(CancellationToken ct) => Task.FromResult(0);
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task IT_ST_02_RecoveredJobRetry_RestoresOriginalOptionsProviderAndSecrets()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-itst02-ok-{Guid.NewGuid():N}");
+        string jobsWorkRoot = Path.Combine(tempDir, "jobs");
+        string outDir = Path.Combine(tempDir, "outputs");
+        Directory.CreateDirectory(jobsWorkRoot);
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            var store1 = new SqliteJobStore(tempDir);
+            await store1.InitializeAsync(CancellationToken.None);
+
+            var secretStore = new DpapiSecretStore(tempDir);
+            const string secretKey = "provider/openai/openai_api_key";
+            const string secretValue = "sk-fake-recovery-test-secret-42";
+            await secretStore.SetAsync(secretKey, secretValue, CancellationToken.None);
+
+            Guid profileId = Guid.NewGuid();
+            var fields = new Dictionary<string, JsonElement>
+            {
+                ["openai_model"] = JsonDocument.Parse("\"gpt-4o-mini\"").RootElement.Clone()
+            };
+            var secretRefs = new Dictionary<string, string> { ["openai_api_key"] = secretKey };
+            var profile = new ProviderProfile(profileId, "OpenAI Custom", "OpenAI", fields, secretRefs);
+
+            var originalOptions = new TranslationOptions
+            {
+                LangIn = "ja",
+                LangOut = "en",
+                Pages = "1-3",
+                OutputMono = true,
+                OutputDual = false,
+                Qps = 2,
+                SplitShortLines = true
+            };
+            var originalProvider = new TranslationProviderConfig(profileId, "OpenAI", fields, secretRefs);
+
+            // 1. Enqueue while paused, then simulate crash in Running state in SQLite
+            string jobId;
+            await using (var coord1 = new JobCoordinator(
+                store1, secretStore, new RecordingBackend(), new SystemClock(), NullJobEventLog.Instance,
+                (r, _, _) => new[] { r.MonoPath! }, jobsWorkRoot, maxConcurrentJobs: 1, startPaused: true,
+                providerProfileResolver: id => id == profileId ? profile : null))
+            {
+                TranslationJobSnapshot enqueued = await coord1.EnqueueAsync(new EnqueueJobCommand(
+                    InputPath: Path.Combine(tempDir, "paper.pdf"),
+                    InputSize: 1024,
+                    InputModifiedUtc: DateTimeOffset.UtcNow,
+                    InputPageCount: 5,
+                    OutputFolder: outDir,
+                    Options: originalOptions,
+                    Provider: originalProvider,
+                    ProviderDisplayName: "OpenAI Custom"), CancellationToken.None);
+                jobId = enqueued.Id;
+
+                // Ensure plaintext secret is NEVER persisted in options_json
+                Assert.DoesNotContain(secretValue, enqueued.OptionsJson ?? string.Empty);
+
+                // Force Running state in DB to simulate process crash mid-translation
+                await store1.UpsertAsync(enqueued with { State = JobState.Running, StartedAt = DateTimeOffset.UtcNow },
+                    enqueued.OptionsJson ?? "{}", CancellationToken.None);
+            }
+
+            // 2. Restart with fresh SqliteJobStore + JobRecovery + new JobCoordinator
+            var store2 = new SqliteJobStore(tempDir);
+            await store2.InitializeAsync(CancellationToken.None);
+            var mover = new OutputMover();
+            var recovery = new JobRecovery(store2, new PdfInspector(),
+                (r, dir, pol) => mover.MoveResults(r, dir, pol).FinalPaths, new SystemClock(), jobsWorkRoot);
+            JobRecoverySummary summary = await recovery.RunAsync(CancellationToken.None);
+            Assert.Equal(1, summary.InterruptedCount);
+
+            var recordingBackend = new RecordingBackend();
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var coord2 = new JobCoordinator(
+                store2, secretStore, recordingBackend, new SystemClock(), NullJobEventLog.Instance,
+                (r, dir, pol) => mover.MoveResults(r, dir, pol).FinalPaths, jobsWorkRoot, maxConcurrentJobs: 1,
+                providerProfileResolver: id => id == profileId ? profile : null);
+
+            coord2.JobChanged += s => { if (s.Id == jobId && s.State == JobState.Completed) completed.TrySetResult(true); };
+            coord2.LoadRecoveredJobs(summary.LoadedJobs, pauseQueueIfQueuedPresent: true);
+
+            // 3. Retry the recovered Interrupted job -> verify original Options, Provider, and Secrets are preserved
+            bool retried = await coord2.RetryAsync(jobId, CancellationToken.None);
+            Assert.True(retried);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            TranslationRequest? req = recordingBackend.CapturedRequest;
+            Assert.NotNull(req);
+            Assert.Equal("ja", req!.Options.LangIn);
+            Assert.Equal("en", req.Options.LangOut);
+            Assert.Equal("1-3", req.Options.Pages);
+            Assert.True(req.Options.OutputMono);
+            Assert.False(req.Options.OutputDual);
+            Assert.Equal(2, req.Options.Qps);
+            Assert.True(req.Options.SplitShortLines);
+
+            Assert.Equal(profileId, req.Provider.ProfileId);
+            Assert.Equal("OpenAI", req.Provider.EngineType);
+            Assert.Equal("gpt-4o-mini", req.Provider.Fields["openai_model"].GetString());
+            Assert.NotNull(req.Provider.SecretRefs);
+            Assert.Equal(secretKey, req.Provider.SecretRefs!["openai_api_key"]);
+            Assert.NotNull(req.Secrets);
+            Assert.Equal(secretValue, req.Secrets!["openai_api_key"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task IT_ST_02_RecoveredJobRetry_BlocksWhenProviderProfileDeleted()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-itst02-del-{Guid.NewGuid():N}");
+        string jobsWorkRoot = Path.Combine(tempDir, "jobs");
+        string outDir = Path.Combine(tempDir, "outputs");
+        Directory.CreateDirectory(jobsWorkRoot);
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            var store1 = new SqliteJobStore(tempDir);
+            await store1.InitializeAsync(CancellationToken.None);
+            var secretStore = new DpapiSecretStore(tempDir);
+
+            Guid deletedProfileId = Guid.NewGuid();
+            var originalProvider = new TranslationProviderConfig(
+                deletedProfileId, "OpenAI", new Dictionary<string, JsonElement>(),
+                new Dictionary<string, string> { ["openai_api_key"] = "provider/openai/openai_api_key" });
+
+            string jobId;
+            await using (var coord1 = new JobCoordinator(
+                store1, secretStore, new RecordingBackend(), new SystemClock(), NullJobEventLog.Instance,
+                (r, _, _) => new[] { r.MonoPath! }, jobsWorkRoot, maxConcurrentJobs: 1, startPaused: true))
+            {
+                TranslationJobSnapshot enqueued = await coord1.EnqueueAsync(new EnqueueJobCommand(
+                    InputPath: Path.Combine(tempDir, "deleted-profile.pdf"),
+                    InputSize: 512,
+                    InputModifiedUtc: DateTimeOffset.UtcNow,
+                    InputPageCount: 2,
+                    OutputFolder: outDir,
+                    Options: new TranslationOptions { LangIn = "en", LangOut = "ko" },
+                    Provider: originalProvider,
+                    ProviderDisplayName: "Deleted OpenAI"), CancellationToken.None);
+                jobId = enqueued.Id;
+
+                await store1.UpsertAsync(enqueued with { State = JobState.Running, StartedAt = DateTimeOffset.UtcNow },
+                    enqueued.OptionsJson ?? "{}", CancellationToken.None);
+            }
+
+            // Restart with profile deleted (providerProfileResolver returns null)
+            var store2 = new SqliteJobStore(tempDir);
+            await store2.InitializeAsync(CancellationToken.None);
+            var recovery = new JobRecovery(store2, new PdfInspector(),
+                (r, _, _) => new[] { r.MonoPath! }, new SystemClock(), jobsWorkRoot);
+            JobRecoverySummary summary = await recovery.RunAsync(CancellationToken.None);
+
+            var recordingBackend = new RecordingBackend();
+            await using var coord2 = new JobCoordinator(
+                store2, secretStore, recordingBackend, new SystemClock(), NullJobEventLog.Instance,
+                (r, _, _) => new[] { r.MonoPath! }, jobsWorkRoot, maxConcurrentJobs: 1,
+                providerProfileResolver: _ => null);
+            coord2.LoadRecoveredJobs(summary.LoadedJobs, pauseQueueIfQueuedPresent: true);
+
+            bool retried = await coord2.RetryAsync(jobId, CancellationToken.None);
+            Assert.False(retried);
+            Assert.Equal(0, recordingBackend.StartCallCount);
+
+            TranslationJobSnapshot? after = await store2.GetByIdAsync(jobId, CancellationToken.None);
+            Assert.Equal(JobState.Interrupted, after?.State);
+            Assert.Equal(ErrorCode.ProviderInvalid, after?.Error?.Code);
+            Assert.Equal("번역 서비스 설정을 찾을 수 없음", after?.Error?.Detail);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
 }

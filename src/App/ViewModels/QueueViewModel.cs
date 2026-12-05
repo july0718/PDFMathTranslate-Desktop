@@ -47,6 +47,12 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(PauseToggleLabel))]
     private bool _isQueuePaused;
 
+    [ObservableProperty]
+    private bool _hasError;
+
+    [ObservableProperty]
+    private string _errorMessage = string.Empty;
+
     public string PauseToggleLabel => IsQueuePaused ? "대기열 재개" : "대기열 일시중지";
 
     public QueueViewModel(
@@ -125,7 +131,18 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
     private async Task RetryJobAsync(QueueItemViewModel? item)
     {
         if (item is null) return;
-        await _queueService.RetryAsync(item.JobId, CancellationToken.None);
+        HasError = false;
+        ErrorMessage = string.Empty;
+        bool started = await _queueService.RetryAsync(item.JobId, CancellationToken.None);
+        if (!started)
+        {
+            TranslationJobSnapshot? snap = _queueService.GetSnapshots().FirstOrDefault(s => s.Id == item.JobId);
+            if (!string.IsNullOrWhiteSpace(snap?.Error?.Detail))
+            {
+                ErrorMessage = snap.Error.Detail;
+                HasError = true;
+            }
+        }
         Interlocked.Exchange(ref _dirty, 1);
     }
 

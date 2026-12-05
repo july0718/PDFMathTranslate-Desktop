@@ -16,7 +16,8 @@
 | 5 | `248f9a2` | `[v2 Phase 4] implement SqliteJobStore, JobRecovery, IT-ST-01 (process kill), and IT-BR-05 recovery` |
 | 6 | `0a11271` | `[v2 Phase 4] implement QueuePage, HistoryPage, multi-doc enqueue, and UT-VM-02` |
 | 7 | `69483d1` | `[v2 Phase 4] docs: record Phase 4 verification results and manual demo guide` |
-| 8 | *(본 커밋)* | `[v2 Phase 4] fix GUI feedback, duplicate enqueue, wizard default, recovery log, and activity states` |
+| 8 | `bd702c0` | `[v2 Phase 4] fix GUI feedback, duplicate enqueue, wizard default, recovery log, and activity states` |
+| 9 | *(본 커밋)* | `[v2 Phase 4] restore persisted options, provider config, and secret refs on recovered job retry` |
 
 ## 2. 구현 요약 및 사용자 조건 반영
 
@@ -56,14 +57,14 @@
 - 산출물: `build\PDFMathTranslate-Desktop.exe` (v1.3.0.0), `build\PDFMathTranslate-Updater.exe` (v1.3.0.0), 전 프로젝트 Release 빌드 통과.
 
 ### 3.2 .NET 단위·통합 테스트 (`dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"`)
-- 총 **111건 / 111건 PASS** (실패 0, 건너뜀 0)
+- 총 **113건 / 113건 PASS** (실패 0, 건너뜀 0)
 
 | 프로젝트 | 타깃 | 통과/전체 | Phase 4 핵심 검증 ID |
 |---|---|---:|---|
 | `PDFMathTranslate.Lifecycle.Tests` | `net10.0-windows` | 17 / 17 | `UT-ACT-01` (전용 스레드 획득/해제, 고아 파일, `AbandonedMutexException`, fail-closed), `UT-VER-01`, `JsonCompat` |
 | `PDFMathTranslate.Lifecycle.Tests` | `net48` | 17 / 17 | `UT-ACT-01` (`net48` 동일 검증), `UT-VER-01`, `JsonCompat` 교차 호환 |
 | `PDFMathTranslate.Core.Tests` | `net10.0` | 54 / 54 | `UT-SM-01`, `UT-SM-02` (취소 경합), `UT-PR-01` (`FakeClock` sleep 0), `UT-Q-01~03` (대기열/이력/로그 마스킹), `JobCoordinator` 상태 전이별(`Starting`→`Running`→`Finalizing`→`Idle`) activity 갱신, `UT-ERR-01`, `UT-SEC-01`, `UT-OPT-01/02` |
-| `PDFMathTranslate.Infrastructure.Tests` | `net10.0-windows` | 13 / 13 | **`IT-ST-01`** (실제 자식 프로세스 WAL 쓰기 도중 `Kill(entireProcessTree: true)` → `PRAGMA integrity_check = ok` 및 마지막 커밋 상태 보존), **`IT-BR-05`** (재시작 시 `Interrupted`/`Finalizing` 복구 + 앱 로그 및 `job.log`의 `"Recovered: <id> <이전 상태> → <복구 상태>"` 기록 검증), `IT-BR-01`, `UT-SET-01/02`, `IT-SEC-01` |
+| `PDFMathTranslate.Infrastructure.Tests` | `net10.0-windows` | 15 / 15 | **`IT-ST-01`** (실제 자식 프로세스 WAL 쓰기 도중 `Kill(entireProcessTree: true)` → `PRAGMA integrity_check = ok` 및 마지막 커밋 상태 보존), **`IT-ST-02`** (재시작 복구 후 `[다시 번역]` 시 원래 `Options`·`Provider`·`SecretRefs`/`Secrets` 복원 및 `options_json` 평문 비밀 미저장, 프로필 삭제 시 재시도 차단 및 `"번역 서비스 설정을 찾을 수 없음"` 오류 검증), **`IT-BR-05`** (재시작 시 `Interrupted`/`Finalizing` 복구 + 앱 로그 및 `job.log`의 `"Recovered: <id> <이전 상태> → <복구 상태>"` 기록 검증), `IT-BR-01`, `UT-SET-01/02`, `IT-SEC-01` |
 | `PDFMathTranslate.App.Tests` | `net10.0-windows` | 10 / 10 | **`UT-VM-02`** (1,000건 폭주 이벤트, `FakeClock` + `ManualRefreshTimer`, sleep 0, 초당 갱신 ≤ 4회), **`UT-VM-03`** (등록 후 목록 비움, `"N개 문서를 대기열에 추가함"` 알림, 중복 경고·건너뜀, 번역 화면 진행률 카드 재연결), **`UT-VM-04`** (등록 처리 중 `CanExecute=false`), `FirstRunWizard` 커스텀 `--userdata`/`PMT_USERDATA_ROOT` 시 `<userdata>\out` 제안(운영 기본값 유지), `UT-VM-01`, 다중 버전 엔진 선택 |
 
 ### 3.3 Python 브리지 테스트 (`tests/Bridge.Tests`)

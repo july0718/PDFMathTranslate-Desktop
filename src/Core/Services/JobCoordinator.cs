@@ -49,6 +49,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     private readonly FinalizeOutputsDelegate _finalizeOutputs;
     private readonly string _jobsWorkRoot;
     private readonly Action<IReadOnlyList<TranslationJobSnapshot>>? _activityCallback;
+    private readonly Func<Guid, ProviderProfile?>? _providerProfileResolver;
 
     private readonly object _stateGate = new();
     private readonly Dictionary<string, ManagedJob> _jobs = new(StringComparer.Ordinal);
@@ -81,7 +82,8 @@ public sealed class JobCoordinator : IAsyncDisposable
         string jobsWorkRoot,
         int maxConcurrentJobs = 1,
         Action<IReadOnlyList<TranslationJobSnapshot>>? activityCallback = null,
-        bool startPaused = false)
+        bool startPaused = false,
+        Func<Guid, ProviderProfile?>? providerProfileResolver = null)
     {
         _jobStore = jobStore;
         _secretStore = secretStore;
@@ -93,6 +95,7 @@ public sealed class JobCoordinator : IAsyncDisposable
         _maxConcurrentJobs = Math.Clamp(maxConcurrentJobs, 1, 2);
         _activityCallback = activityCallback;
         _isPaused = startPaused;
+        _providerProfileResolver = providerProfileResolver;
 
         _schedulerTask = Task.Run(SchedulerLoopAsync);
     }
@@ -127,15 +130,17 @@ public sealed class JobCoordinator : IAsyncDisposable
             foreach (TranslationJobSnapshot snap in recovered)
             {
                 if (snap.State == JobState.Queued) hasQueued = true;
+
+                string rawJson = string.IsNullOrWhiteSpace(snap.OptionsJson) ? "{}" : snap.OptionsJson;
+                PersistedJobPayload payload = ParsePersistedPayload(rawJson);
+                TranslationProviderConfig provider = ResolveProviderForRecoveredJob(snap, payload, out _);
+
                 _jobs[snap.Id] = new ManagedJob
                 {
                     Snapshot = snap,
-                    Options = new TranslationOptions(),
-                    Provider = new TranslationProviderConfig(
-                        snap.ProviderProfileId ?? SettingsService.DefaultSiliconFlowProfileId,
-                        snap.ProviderEngineType,
-                        new Dictionary<string, JsonElement>()),
-                    OptionsJson = "{}"
+                    Options = payload.Options,
+                    Provider = provider,
+                    OptionsJson = rawJson
                 };
             }
         }
@@ -148,7 +153,11 @@ public sealed class JobCoordinator : IAsyncDisposable
     public async Task<TranslationJobSnapshot> EnqueueAsync(EnqueueJobCommand cmd, CancellationToken ct)
     {
         string jobId = $"{_clock.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
-        string optionsJson = JsonSerializer.Serialize(cmd.Options);
+        var payload = new PersistedJobPayload(
+            cmd.Options,
+            cmd.Provider.Fields,
+            cmd.Provider.SecretRefs);
+        string optionsJson = JsonSerializer.Serialize(payload);
         var snapshot = new TranslationJobSnapshot(
             Id: jobId,
             Attempt: 1,
@@ -170,7 +179,8 @@ public sealed class JobCoordinator : IAsyncDisposable
             ProgressOverall: 0.0,
             ProgressStage: null,
             Error: null,
-            Result: null);
+            Result: null,
+            OptionsJson: optionsJson);
 
         var managed = new ManagedJob
         {
@@ -208,6 +218,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     public bool MoveToTop(string jobId)
     {
         TranslationJobSnapshot? updated = null;
+        string optionsJson = "{}";
         lock (_stateGate)
         {
             if (!_jobs.TryGetValue(jobId, out ManagedJob? target) || target.Snapshot.State != JobState.Queued)
@@ -215,10 +226,11 @@ public sealed class JobCoordinator : IAsyncDisposable
             int maxPrio = _jobs.Values.Where(j => j.Snapshot.State == JobState.Queued).Select(j => j.Snapshot.Priority).DefaultIfEmpty(0).Max();
             target.Snapshot = target.Snapshot with { Priority = maxPrio + 1 };
             updated = target.Snapshot;
+            optionsJson = target.OptionsJson;
         }
         if (updated is not null)
         {
-            _ = _jobStore.UpsertAsync(updated, "{}", CancellationToken.None);
+            _ = _jobStore.UpsertAsync(updated, optionsJson, CancellationToken.None);
             NotifyChanged(updated);
             return true;
         }
@@ -266,6 +278,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     public async Task<bool> RetryAsync(string jobId, CancellationToken ct)
     {
         TranslationJobSnapshot? updated = null;
+        TranslationJobSnapshot? missingProfileErrorSnap = null;
         string optionsJson = "{}";
 
         lock (_stateGate)
@@ -274,22 +287,58 @@ public sealed class JobCoordinator : IAsyncDisposable
             if (!JobStateMachine.TryTransition(job.Snapshot.State, JobTrigger.Retry, out JobState next, out _))
                 return false;
 
-            job.CompletedBeforeCancel = false;
-            job.Estimator = null;
-            job.EtaDisplay = "계산 중";
-            job.Snapshot = job.Snapshot with
+            if (_providerProfileResolver is not null && job.Snapshot.ProviderProfileId is Guid pid)
             {
-                Attempt = job.Snapshot.Attempt + 1,
-                State = next,
-                StartedAt = null,
-                FinishedAt = null,
-                ProgressOverall = 0.0,
-                ProgressStage = null,
-                Error = null,
-                Result = null
-            };
-            updated = job.Snapshot;
-            optionsJson = job.OptionsJson;
+                PersistedJobPayload payload = ParsePersistedPayload(job.OptionsJson);
+                TranslationProviderConfig resolvedProvider = ResolveProviderForRecoveredJob(job.Snapshot, payload, out bool profileMissing);
+                if (profileMissing)
+                {
+                    job.Snapshot = job.Snapshot with
+                    {
+                        Error = new TranslationError(
+                            ErrorCode.ProviderInvalid,
+                            "Error.ProviderProfileNotFound",
+                            null,
+                            "번역 서비스 설정을 찾을 수 없음",
+                            Retryable: false)
+                    };
+                    missingProfileErrorSnap = job.Snapshot;
+                    optionsJson = job.OptionsJson;
+                }
+                else
+                {
+                    job.Provider = resolvedProvider;
+                }
+            }
+
+            if (missingProfileErrorSnap is null)
+            {
+                job.CompletedBeforeCancel = false;
+                job.Estimator = null;
+                job.EtaDisplay = "계산 중";
+                job.Snapshot = job.Snapshot with
+                {
+                    Attempt = job.Snapshot.Attempt + 1,
+                    State = next,
+                    StartedAt = null,
+                    FinishedAt = null,
+                    ProgressOverall = 0.0,
+                    ProgressStage = null,
+                    Error = null,
+                    Result = null
+                };
+                updated = job.Snapshot;
+                optionsJson = job.OptionsJson;
+            }
+        }
+
+        if (missingProfileErrorSnap is not null)
+        {
+            await _jobStore.UpsertAsync(missingProfileErrorSnap, optionsJson, ct).ConfigureAwait(false);
+            _eventLog.LogJobEvent(jobId, Path.Combine(_jobsWorkRoot, jobId), "Warning",
+                "Retry blocked: 번역 서비스 설정을 찾을 수 없음");
+            NotifyChanged(missingProfileErrorSnap);
+            return false;
         }
 
         if (updated is not null)
@@ -302,6 +351,79 @@ public sealed class JobCoordinator : IAsyncDisposable
             return true;
         }
         return false;
+    }
+
+    private static PersistedJobPayload ParsePersistedPayload(string rawJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson) || rawJson == "{}")
+        {
+            return new PersistedJobPayload(new TranslationOptions());
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("Options", out _))
+            {
+                PersistedJobPayload? payload = JsonSerializer.Deserialize<PersistedJobPayload>(rawJson);
+                if (payload is not null)
+                {
+                    return payload with { Options = payload.Options ?? new TranslationOptions() };
+                }
+            }
+
+            TranslationOptions? legacyOpts = JsonSerializer.Deserialize<TranslationOptions>(rawJson);
+            return new PersistedJobPayload(legacyOpts ?? new TranslationOptions());
+        }
+        catch
+        {
+            return new PersistedJobPayload(new TranslationOptions());
+        }
+    }
+
+    private TranslationProviderConfig ResolveProviderForRecoveredJob(
+        TranslationJobSnapshot snap,
+        PersistedJobPayload payload,
+        out bool profileMissing)
+    {
+        profileMissing = false;
+        Guid profileId = snap.ProviderProfileId ?? SettingsService.DefaultSiliconFlowProfileId;
+
+        if (_providerProfileResolver is not null && snap.ProviderProfileId is Guid pid)
+        {
+            ProviderProfile? profile = _providerProfileResolver(pid);
+            if (profile is null)
+            {
+                profileMissing = true;
+            }
+            else
+            {
+                // Use current profile settings (Fields + SecretRefs); if Phase 4 quick-provider stored
+                // extra SecretRefs while sharing the default profile ID, preserve those key references.
+                IReadOnlyDictionary<string, JsonElement> fields = profile.Fields is { Count: > 0 }
+                    ? profile.Fields
+                    : (payload.ProviderFields ?? new Dictionary<string, JsonElement>());
+
+                IReadOnlyDictionary<string, string>? secretRefs = profile.SecretRefs is { Count: > 0 }
+                    ? profile.SecretRefs
+                    : payload.ProviderSecretRefs;
+
+                return new TranslationProviderConfig(
+                    profile.Id,
+                    string.Equals(profile.EngineType, snap.ProviderEngineType, StringComparison.OrdinalIgnoreCase)
+                        ? profile.EngineType
+                        : snap.ProviderEngineType,
+                    fields,
+                    secretRefs);
+            }
+        }
+
+        return new TranslationProviderConfig(
+            profileId,
+            snap.ProviderEngineType,
+            payload.ProviderFields ?? new Dictionary<string, JsonElement>(),
+            payload.ProviderSecretRefs);
     }
 
     public int ClearTerminalFromMemory()

@@ -87,7 +87,7 @@ public sealed class JobRecovery
                         $"이전 세션 종료로 중단됨 (이전 상태: {job.State})",
                         Retryable: true)
                 };
-                await _jobStore.UpsertAsync(marked, "{}", ct).ConfigureAwait(false);
+                await _jobStore.UpsertAsync(marked, job.OptionsJson ?? "{}", ct).ConfigureAwait(false);
                 _eventLog?.LogJobEvent(
                     job.Id,
                     Path.Combine(_jobsWorkRoot, job.Id),
@@ -141,7 +141,7 @@ public sealed class JobRecovery
             FinishedAt = _clock.UtcNow,
             Result = raw with { FinalPaths = moved }
         };
-        await _jobStore.UpsertAsync(recovered, "{}", ct).ConfigureAwait(false);
+        await _jobStore.UpsertAsync(recovered, job.OptionsJson ?? "{}", ct).ConfigureAwait(false);
         _eventLog?.LogJobEvent(
             job.Id,
             Path.Combine(_jobsWorkRoot, job.Id),

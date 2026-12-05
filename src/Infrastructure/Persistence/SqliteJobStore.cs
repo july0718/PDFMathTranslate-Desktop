@@ -439,10 +439,12 @@ public sealed class SqliteJobStore : IJobStore
             result = new TranslationResult(null, null, null, null, null, totalSeconds ?? 0, null, tokens);
         }
 
+        string? optionsJson = GetNullableString(r, "options_json");
+
         return new TranslationJobSnapshot(
             id, attempt, parentId, state, priority, inputPath, inputSize, inputMtime, inputPages,
             outputFolder, engineTag, profileId, providerType, providerName,
-            enqueuedAt, startedAt, finishedAt, progressOverall, progressStage, error, result);
+            enqueuedAt, startedAt, finishedAt, progressOverall, progressStage, error, result, optionsJson);
     }
 
     private static string InferOutputKind(string path, int index)

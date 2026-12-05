@@ -10,6 +10,7 @@
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -26,7 +27,14 @@
             </StackPanel>
         </DockPanel>
 
-        <ListView Grid.Row="1" ItemsSource="{Binding Items}" BorderThickness="0">
+        <ui:InfoBar Grid.Row="1"
+                    Margin="0,0,0,10"
+                    Severity="Error"
+                    IsOpen="{Binding HasError}"
+                    Title="재시도 불가"
+                    Message="{Binding ErrorMessage}" />
+
+        <ListView Grid.Row="2" ItemsSource="{Binding Items}" BorderThickness="0">
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <Border Margin="0,0,0,10"

@@ -143,7 +143,8 @@ public sealed class Bootstrapper : IAsyncDisposable
                     {
                         shellVm.UpdateActiveJobSummary(string.Empty);
                     }
-                });
+                },
+                providerProfileResolver: id => sp.GetRequiredService<SettingsService>().Current.Providers.FirstOrDefault(p => p.Id == id));
         });
 
         builder.Services.AddSingleton(sp =>

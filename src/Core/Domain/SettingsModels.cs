@@ -100,4 +100,14 @@ public sealed record TranslationJobSnapshot(
     double? ProgressOverall,
     string? ProgressStage,
     TranslationError? Error,
-    TranslationResult? Result);
+    TranslationResult? Result,
+    string? OptionsJson = null);
+
+/// <summary>
+/// Persisted job execution payload stored in jobs.options_json.
+/// Stores only secret key references (SecretRefs), never plaintext secret values.
+/// </summary>
+public sealed record PersistedJobPayload(
+    TranslationOptions Options,
+    IReadOnlyDictionary<string, JsonElement>? ProviderFields = null,
+    IReadOnlyDictionary<string, string>? ProviderSecretRefs = null);
