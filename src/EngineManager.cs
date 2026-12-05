@@ -699,7 +699,35 @@ public sealed class EngineManager
             }
             finally
             {
-                try { probe.StopOwned(); } catch { }
+                try
+                {
+                    probe.StopOwned();
+                    var wait = Stopwatch.StartNew();
+                    while (probe.OwnsServer && wait.ElapsedMilliseconds < 5000) Thread.Sleep(50);
+                }
+                catch { }
+            }
+        }
+    }
+
+    private static void MoveDirectoryWithRetry(string source, string destination)
+    {
+        for (int attempt = 1; attempt <= 15; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (IOException)
+            {
+                if (attempt == 15) throw;
+                Thread.Sleep(150);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (attempt == 15) throw;
+                Thread.Sleep(150);
             }
         }
     }
@@ -759,9 +787,9 @@ public sealed class EngineManager
             if (Directory.Exists(targetVersionDir))
             {
                 stagedVersionDir = targetVersionDir + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                Directory.Move(targetVersionDir, stagedVersionDir);
+                MoveDirectoryWithRetry(targetVersionDir, stagedVersionDir);
             }
-            Directory.Move(extractDir, targetVersionDir);
+            MoveDirectoryWithRetry(extractDir, targetVersionDir);
 
             string newExe = Path.Combine(targetVersionDir, @"pdf2zh\pdf2zh.exe");
             if (status != null) status("기존 서버 종료 및 신규 엔진 활성화 중...");
