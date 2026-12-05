@@ -91,7 +91,7 @@
 | **CSP 콘솔 오류** | CDP `Log.enable` + `Runtime.enable` (`DenyCors` + 강화 CSP + 버튼 숨김 적용) | **`CONSOLE_ERRORS=0`** (`dl=true, sdl=true, sof=true, pr=false`) | **PASS** |
 | **RE-01 뷰어 표시** | Phase 4 한글 번역본 `re04-a-1p.ko.dual.pdf` (184 KB, 1p) | `DocumentLoaded` **640 ms** (1페이지 정상 렌더) | **PASS** |
 | **PT-01 (1,000p 첫 페이지)** | 1,000p 텍스트 PDF (354 KB), 목표 ≤ 3,000 ms | `DocumentLoaded` **206 ms** | **PASS** |
-| **PT-02 (1→500, 500→999, 999→1)** | 뷰어 내부 `performance.now()` (`app.page = target` → `pagerendered`, 5회 반복), 목표 ≤ 1,000 ms | `1→500`: `[184.4, 0.3, 0.2, 0.2, 0.2]` (최대 **184.4 ms**)<br>`500→999`: `[29.4, 0.6, 0.1, 0.1, 0.1]` (최대 **29.4 ms**)<br>`999→1`: `[1.0, 0.7, 0.1, 0.1, 0.1]` (최대 **1.0 ms**) | **PASS** |
+| **PT-02 (1→500, 500→999, 999→1)** | 뷰어 내부 `performance.now()` (`app.page = target` → `pagerendered`, 5회 반복; **2~5회차는 이미 렌더된 캐시 페이지이므로 첫 회 값이 대표값**), 목표 ≤ 1,000 ms | `1→500`: `[184.4, 0.3, 0.2, 0.2, 0.2]` (대표값 **184.4 ms**)<br>`500→999`: `[29.4, 0.6, 0.1, 0.1, 0.1]` (대표값 **29.4 ms**)<br>`999→1`: `[1.0, 0.7, 0.1, 0.1, 0.1]` (대표값 **1.0 ms**) | **PASS** |
 | **PT-03 (비교 모드 메모리)** | `CoreWebView2.BrowserProcessId` 및 그 자식 프로세스만 합산(타 앱 WebView2 제외), 1,000p 2개 열고 양쪽 1,000p 끝까지 스크롤 후 측정, 목표 ≤ 1.5 GB (1,536 MB) | 단일(6 procs): Private **348.4 MB** / Working Set **507.1 MB**<br>비교(7 procs): Private **479.9 MB** / Working Set **670.8 MB** | **PASS** |
 | **프로필 격리** | `userdata\WebView2Viewer` vs `root\WebView2` | `userdata\WebView2Viewer`만 생성, `root\WebView2` 미생성 | **PASS** |
 
