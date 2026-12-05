@@ -173,12 +173,15 @@ public sealed class Bootstrapper : IAsyncDisposable
     }
 
     /// <summary>
-    /// Resolves the engine ONLY from explicit PMT_ENGINE_ROOT or the app's own installRoot\runtime.
+    /// Resolves the engine ONLY from:
+    /// 1) explicit PMT_ENGINE_ROOT (or override parameter),
+    /// 2) Lifecycle EngineManager's active engine record under installRoot,
+    /// 3) SemVer-sorted highest installed version under installRoot\runtime\versions\ (via UpdateCoordinator.CompareSemver).
     /// Never falls back to %LOCALAPPDATA%\PDFMathTranslate-Desktop\.
     /// </summary>
-    public static EngineDescriptor? ResolveIsolatedEngine(string installRoot)
+    public static EngineDescriptor? ResolveIsolatedEngine(string installRoot, string? envEngineOverride = null)
     {
-        string? envEngine = Environment.GetEnvironmentVariable("PMT_ENGINE_ROOT");
+        string? envEngine = envEngineOverride ?? Environment.GetEnvironmentVariable("PMT_ENGINE_ROOT");
         if (!string.IsNullOrWhiteSpace(envEngine))
         {
             string full = Path.GetFullPath(envEngine);
@@ -191,17 +194,51 @@ public sealed class Bootstrapper : IAsyncDisposable
             return null;
         }
 
+        // Prefer Lifecycle EngineManager's active engine record (never parses active-engine.json directly)
+        try
+        {
+            var manager = new EngineManager(installRoot);
+            InstalledEngineInfo active = manager.GetInstalledEngine();
+            if (active is not null && !string.IsNullOrWhiteSpace(active.ExePath) && File.Exists(active.ExePath))
+            {
+                string? engineDir = Path.GetDirectoryName(active.ExePath);
+                if (!string.IsNullOrEmpty(engineDir))
+                {
+                    string py = Path.Combine(engineDir, "runtime", "python.exe");
+                    if (File.Exists(py))
+                    {
+                        string tag = !string.IsNullOrWhiteSpace(active.Tag) && active.Tag != "미설치"
+                            ? active.Tag
+                            : (Directory.GetParent(engineDir)?.Name ?? "active");
+                        return new EngineDescriptor(tag, engineDir, active.ExePath, py);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall through to SemVer directory scan below.
+        }
+
         string versionsDir = Path.Combine(installRoot, "runtime", "versions");
         if (Directory.Exists(versionsDir))
         {
-            foreach (string verDir in Directory.EnumerateDirectories(versionsDir).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+            var candidates = new List<(string Tag, string EngineDir, string ExePath, string PythonPath)>();
+            foreach (string verDir in Directory.EnumerateDirectories(versionsDir))
             {
                 string engineDir = Path.Combine(verDir, "pdf2zh");
                 string py = Path.Combine(engineDir, "runtime", "python.exe");
                 if (File.Exists(py))
                 {
-                    return new EngineDescriptor(Path.GetFileName(verDir), engineDir, Path.Combine(engineDir, "pdf2zh.exe"), py);
+                    candidates.Add((Path.GetFileName(verDir), engineDir, Path.Combine(engineDir, "pdf2zh.exe"), py));
                 }
+            }
+
+            if (candidates.Count > 0)
+            {
+                candidates.Sort((a, b) => UpdateCoordinator.CompareSemver(b.Tag, a.Tag));
+                var best = candidates[0];
+                return new EngineDescriptor(best.Tag, best.EngineDir, best.ExePath, best.PythonPath);
             }
         }
 
