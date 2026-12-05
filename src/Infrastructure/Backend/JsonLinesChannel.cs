@@ -102,7 +102,9 @@ internal sealed class JsonLinesChannel : IDisposable
             {
                 string? dir = Path.GetDirectoryName(stderrLogFile);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                logWriter = new StreamWriter(new FileStream(stderrLogFile, FileMode.Create, FileAccess.Write, FileShare.Read), Utf8NoBom)
+                logWriter = new StreamWriter(
+                    new FileStream(stderrLogFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+                    Utf8NoBom)
                 {
                     AutoFlush = true
                 };

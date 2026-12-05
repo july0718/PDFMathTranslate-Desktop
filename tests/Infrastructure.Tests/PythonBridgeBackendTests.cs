@@ -1,8 +1,13 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using PDFMathTranslate.Core.Abstractions;
 using PDFMathTranslate.Core.Domain;
+using PDFMathTranslate.Core.Services;
 using PDFMathTranslate.Infrastructure.Backend;
+using PDFMathTranslate.Infrastructure.Files;
+using PDFMathTranslate.Infrastructure.Logging;
+using PDFMathTranslate.Infrastructure.Persistence;
 using Xunit;
 
 namespace PDFMathTranslate.Infrastructure.Tests;
@@ -370,12 +375,103 @@ async def do_translate_async_stream(settings, input_path):
             Assert.False(errEv.Error.Retryable);
             Assert.DoesNotContain("sk-csharp-fake-secret-999", errEv.Error.Detail, StringComparison.Ordinal);
 
-            string jobLog = Path.Combine(tempRoot, "job3", "job.log");
-            if (File.Exists(jobLog))
+            string stderrLog = Path.Combine(tempRoot, "job3", "bridge-stderr.log");
+            if (File.Exists(stderrLog))
             {
-                string logText = await File.ReadAllTextAsync(jobLog);
+                string logText = await File.ReadAllTextAsync(stderrLog);
                 Assert.DoesNotContain("sk-csharp-fake-secret-999", logText, StringComparison.Ordinal);
             }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task IT_BR_01_TwoRunsWithRealBridgeChannel_PreservesJobLogAttempt1StageRecoveredAndAttempt2()
+    {
+        string repoRoot = FindRepoRoot();
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"pmt-itbr01-logpreserve-{Guid.NewGuid():N}");
+        string jobsWorkRoot = Path.Combine(tempRoot, "jobs");
+        string outDir = Path.Combine(tempRoot, "outputs");
+        Directory.CreateDirectory(jobsWorkRoot);
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            string fakeEng = CreateFakeEngine(Path.Combine(tempRoot, "engine"), scenario: "ok");
+            PythonBridgeBackend backend = CreateBackend(fakeEng, repoRoot);
+            string inputPdf = Path.Combine(tempRoot, "sample.pdf");
+            await File.WriteAllTextAsync(inputPdf, "%PDF-1.4\n%%EOF\n", Encoding.ASCII);
+
+            var store = new SqliteJobStore(tempRoot);
+            await store.InitializeAsync(CancellationToken.None);
+            var eventLog = new RedactedJobEventLog(NullLogger<RedactedJobEventLog>.Instance, new LogRedactor());
+            var mover = new OutputMover();
+            var secretStore = new DpapiSecretStore(tempRoot);
+
+            // Attempt 1 through real PythonBridgeBackend + JsonLinesChannel + RedactedJobEventLog
+            var attempt1Done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            string jobId;
+            await using (var coord1 = new JobCoordinator(
+                store, secretStore, backend, new SystemClock(), eventLog,
+                (r, _, _) => new[] { r.MonoPath! }, jobsWorkRoot, maxConcurrentJobs: 1))
+            {
+                coord1.JobChanged += s =>
+                {
+                    if (s.State == JobState.Completed) attempt1Done.TrySetResult(true);
+                };
+                TranslationJobSnapshot enqueued = await coord1.EnqueueAsync(new EnqueueJobCommand(
+                    InputPath: inputPdf,
+                    InputSize: 64,
+                    InputModifiedUtc: DateTimeOffset.UtcNow,
+                    InputPageCount: 1,
+                    OutputFolder: outDir,
+                    Options: new TranslationOptions { LangIn = "en", LangOut = "ko" },
+                    Provider: new TranslationProviderConfig(SettingsService.DefaultSiliconFlowProfileId, "SiliconFlowFree", new Dictionary<string, JsonElement>()),
+                    ProviderDisplayName: "SiliconFlow Free"), CancellationToken.None);
+                jobId = enqueued.Id;
+                await attempt1Done.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+
+            // Simulate crash in Running state & restart recovery -> logs "Recovered: <id> Running → Interrupted" into job.log
+            TranslationJobSnapshot? saved = await store.GetByIdAsync(jobId, CancellationToken.None);
+            Assert.NotNull(saved);
+            await store.UpsertAsync(saved! with { State = JobState.Running, FinishedAt = null }, saved.OptionsJson ?? "{}", CancellationToken.None);
+
+            var recovery = new JobRecovery(store, new PdfInspector(),
+                (r, _, _) => new[] { r.MonoPath! }, new SystemClock(), jobsWorkRoot, eventLog);
+            JobRecoverySummary summary = await recovery.RunAsync(CancellationToken.None);
+            Assert.Equal(1, summary.InterruptedCount);
+
+            // Attempt 2 via RetryAsync through real PythonBridgeBackend + JsonLinesChannel
+            var attempt2Done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using (var coord2 = new JobCoordinator(
+                store, secretStore, backend, new SystemClock(), eventLog,
+                (r, _, _) => new[] { r.MonoPath! }, jobsWorkRoot, maxConcurrentJobs: 1))
+            {
+                coord2.JobChanged += s =>
+                {
+                    if (s.Id == jobId && s.Attempt == 2 && s.State == JobState.Completed)
+                        attempt2Done.TrySetResult(true);
+                };
+                coord2.LoadRecoveredJobs(summary.LoadedJobs, pauseQueueIfQueuedPresent: false);
+                Assert.True(await coord2.RetryAsync(jobId, CancellationToken.None));
+                await attempt2Done.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+
+            // Verify job.log retained Attempt 1 Job started + Stage changed + Recovered + Attempt 2 Job started + completed
+            string jobLogPath = Path.Combine(jobsWorkRoot, jobId, "job.log");
+            Assert.True(File.Exists(jobLogPath));
+            string jobLog = await File.ReadAllTextAsync(jobLogPath);
+            Assert.Contains("Job started (attempt=1", jobLog);
+            Assert.Contains("Stage changed:", jobLog);
+            Assert.Contains($"Recovered: {jobId} Running → Interrupted", jobLog);
+            Assert.Contains("Job started (attempt=2", jobLog);
+
+            // Bridge stderr is isolated in bridge-stderr.log (never overwrites job.log)
+            string stderrLogPath = Path.Combine(jobsWorkRoot, jobId, "bridge-stderr.log");
+            Assert.True(File.Exists(stderrLogPath));
         }
         finally
         {

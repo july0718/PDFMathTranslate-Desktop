@@ -193,7 +193,7 @@ public sealed class PythonBridgeBackend : ITranslationBackend
         }
 
         string jobRoot = Directory.GetParent(request.WorkDir)?.FullName ?? request.WorkDir;
-        string stderrLog = Path.Combine(jobRoot, "job.log");
+        string stderrLog = Path.Combine(jobRoot, "bridge-stderr.log");
 
         JobObjectProcess job = _launcher.Launch(Engine, _options, "serve", jobRoot);
         var channel = new JsonLinesChannel(

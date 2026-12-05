@@ -37,7 +37,9 @@ public sealed class RedactedJobEventLog : IJobEventLog
             string line = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz}] [{level}] {safe}{Environment.NewLine}";
             lock (_fileGate)
             {
-                File.AppendAllText(jobLogPath, line, Utf8NoBom);
+                using var fs = new FileStream(jobLogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                using var sw = new StreamWriter(fs, Utf8NoBom);
+                sw.Write(line);
             }
         }
         catch
