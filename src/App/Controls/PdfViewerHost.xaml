@@ -1,0 +1,33 @@
+<UserControl x:Class="PDFMathTranslate.App.Controls.PdfViewerHost"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             IsVisibleChanged="OnHostIsVisibleChanged">
+    <Grid>
+        <wv2:WebView2 x:Name="WebView" />
+
+        <!-- Fallback panel shown if WebView2 Runtime is missing or initialization fails -->
+        <Border x:Name="FallbackPanel"
+                Visibility="Collapsed"
+                Padding="24"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
+                <TextBlock Text="내장 PDF 뷰어를 초기화할 수 없습니다"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center" />
+                <TextBlock x:Name="FallbackMessageText"
+                           Margin="0,8,0,16"
+                           FontSize="13"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           Opacity="0.85" />
+                <ui:Button Content="외부 프로그램으로 열기"
+                           Appearance="Primary"
+                           HorizontalAlignment="Center"
+                           Click="OnFallbackOpenExternalClick" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
