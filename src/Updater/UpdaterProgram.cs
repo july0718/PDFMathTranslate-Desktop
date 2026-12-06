@@ -55,7 +55,7 @@ internal static class UpdaterProgram
         bool isUninstall = opts.ContainsKey("--uninstall");
         bool isUninstallExec = opts.ContainsKey("--uninstall-exec");
         bool silent = opts.ContainsKey("--silent");
-        string regSubKey = opts.ContainsKey("--skip-registry") ? "SKIP" : GetOpt(opts, "--reg-subkey");
+        string regSubKey = ShouldSkipRegistry(opts) ? "SKIP" : ResolveRegSubKey(opts);
 
         if (isProvisionRuntime)
         {
@@ -404,9 +404,9 @@ internal static class UpdaterProgram
                 throw new InvalidOperationException("신규 앱(v" + targetVersion + ")이 제한 시간 내에 정상 초기화 핸드셰이크를 완료하지 못했습니다.");
 
             // 10. Commit transaction, update Windows Installed Apps registration, and clean up staging & old backups
-            if (!opts.ContainsKey("--skip-registry"))
+            if (!ShouldSkipRegistry(opts))
             {
-                try { InstallRegistry.Register(installRoot, targetVersion, GetOpt(opts, "--reg-subkey")); } catch { }
+                try { InstallRegistry.Register(installRoot, targetVersion, ResolveRegSubKey(opts)); } catch { }
             }
             UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
             {
@@ -551,9 +551,9 @@ internal static class UpdaterProgram
             WaitForHandshake(proc, handshakeFile, targetVersion, handshakeTimeoutSec * 1000);
             TryDeleteFile(handshakeFile);
 
-            if (!opts.ContainsKey("--skip-registry"))
+            if (!ShouldSkipRegistry(opts))
             {
-                try { InstallRegistry.Register(installRoot, targetVersion, GetOpt(opts, "--reg-subkey")); } catch { }
+                try { InstallRegistry.Register(installRoot, targetVersion, ResolveRegSubKey(opts)); } catch { }
             }
 
             UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
@@ -1248,6 +1248,22 @@ internal static class UpdaterProgram
             }
         }
         return map;
+    }
+
+    private static bool ShouldSkipRegistry(Dictionary<string, string> opts)
+    {
+        if (opts.ContainsKey("--skip-registry")) return true;
+        string env = Environment.GetEnvironmentVariable("PMT_UPDATER_SKIP_REGISTRY");
+        return string.Equals(env, "1", StringComparison.Ordinal)
+            || string.Equals(env, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolveRegSubKey(Dictionary<string, string> opts)
+    {
+        string fromOpt = GetOpt(opts, "--reg-subkey");
+        if (!string.IsNullOrWhiteSpace(fromOpt)) return fromOpt;
+        string fromEnv = Environment.GetEnvironmentVariable("PMT_UPDATER_REG_SUBKEY");
+        return string.IsNullOrWhiteSpace(fromEnv) ? "" : fromEnv.Trim();
     }
 
     private static string GetOpt(Dictionary<string, string> map, string key)

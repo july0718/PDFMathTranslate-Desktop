@@ -12,6 +12,8 @@ public partial class MainWindow : FluentWindow
     private readonly ViewerViewModel _viewerViewModel;
     private readonly LocalizationService _localization;
 
+    private Type _initialPageType = typeof(TranslatePage);
+
     public MainWindow(
         ShellViewModel shellViewModel,
         ViewerViewModel viewerViewModel,
@@ -26,7 +28,24 @@ public partial class MainWindow : FluentWindow
         _snackbarService.SetSnackbarPresenter(RootSnackbarPresenter);
         _localization.LanguageChanged += _ => Dispatcher.Invoke(ApplyLocalizedNavigationLabels);
         ApplyLocalizedNavigationLabels();
-        Loaded += (_, _) => RootNavigation.Navigate(typeof(TranslatePage));
+        Loaded += (_, _) => RootNavigation.Navigate(_initialPageType);
+    }
+
+    public void SetInitialPageByName(string? pageName)
+    {
+        if (string.IsNullOrWhiteSpace(pageName)) return;
+        _initialPageType = pageName.Trim().ToLowerInvariant() switch
+        {
+            "queue" => typeof(QueuePage),
+            "history" => typeof(HistoryPage),
+            "viewer" => typeof(ViewerPage),
+            "glossary" => typeof(GlossaryPage),
+            "settings" => typeof(SettingsPage),
+            "engine" => typeof(EnginePage),
+            "maintenance" or "update" => typeof(MaintenancePage),
+            "legacy" or "webui" => typeof(LegacyWebUiPage),
+            _ => typeof(TranslatePage)
+        };
     }
 
     private void ApplyLocalizedNavigationLabels()

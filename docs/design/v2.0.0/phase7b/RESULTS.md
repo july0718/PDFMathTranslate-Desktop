@@ -46,10 +46,10 @@
 | 테스트 ID | 범위 | 결과 | 근거 / 비고 |
 |-----------|------|------|-------------|
 | **`UI-09`** | 엔진·앱 업데이트 화면 표시, 설치·롤백·정리 흐름, 활성 작업/레거시 WebUI 중 차단 메시지 | **PASS** | `Phase7bLifecycleUiTests.UI_09_EngineViewModel_*`, `UI_09_AppUpdateViewModel_*`, `Phase7bPages_LoadCleanlyInWpfSta_*` + 패키지 앱 `--probe-pages` 실증 (`EnginePage`, `MaintenancePage`, `LegacyWebUiPage` 포함 전 화면 전환 오류 0건) |
-| **`UI-10`** | 유지보수 관리자 실행 (`PDFMathTranslate-Updater.exe --maintenance` 외 `--repair`/`--diagnostics`/`--storage`) 및 저장공간·진단 표시 | **PASS** | `Phase7bLifecycleUiTests.UI_10_MaintenanceViewModel_*`, `LifecycleIntegrationTests.LifecycleFacade_StorageDiagnostics_AndMaintenanceLaunchArgs` |
+| **`UI-10`** | 유지보수 관리자 실행 (`PDFMathTranslate-Updater.exe --maintenance` 외 `--repair`/`--diagnostics`/`--storage`) 및 저장공간·진단 표시 | **PASS** (단위 + **최종 패키지 실증**) | `Phase7bLifecycleUiTests.UI_10_MaintenanceViewModel_*`, `LifecycleIntegrationTests.LifecycleFacade_StorageDiagnostics_AndMaintenanceLaunchArgs` + **패키지 앱 격리 실행 실증 PASS** (`MaintenancePage` → `[유지보수 관리자 열기 (--maintenance)]` → 실제 `PDFMathTranslate-Updater.exe` WinForms 창 `PDFMathTranslate Desktop — 설치 및 유지보수 관리자` 표시 확인, 아래 4절 참조) |
 | **`LEG-07`** | 레거시 WebUI 실번역 (`tests/legacy/Test-TranslationSmoke.py --submit`, 실제 `v2.10.2` 엔진, SiliconFlowFree, 격리 포트 `39647`) | **PASS** | Mono(`177,495 bytes`, `Pages=2`, `Hangul=True`, `English=True`) 및 Dual(`177,495 bytes`, `Pages=2`, `Hangul=True`, `English=True`) 생성·HTTP 다운로드·PyMuPDF 한글 추출 검증 통과. 전후 `config.v3.toml` SHA-256 `ABD93A9F8A671C749C760795DADDA0526775FDED4312F1E39813761D3F4DACDC` **100% 불변**. |
 | **`MIG-04`** | 핸드셰이크 실패 시 자동 롤백(`v1.3.0` 복원·재실행 + `dotnet\`/`app\2.0.0\` 보존) 및 `UpdateHandshakeWriter` `FAIL\|...` 기록 | **PASS** (자체 빌드 격리 자동화) | `UpdaterMigrationTests.MIG_04_SelfBuilt_HandshakeFailure_AutoRollbacksAndKeepsDotnet` (`net48` + `net10.0-windows`) + `LifecycleIntegrationTests.UpdateHandshakeWriter_WritesAtomicOkAndSingleLineFail` 통과. *(실 GitHub 테스트 저장소에 의도적 핸드셰이크 실패용 테스트 릴리스를 올릴지 여부는 게시 전 사용자 승인 대기)* |
-| **`MIG-05`** | v2 UI 수동 롤백(`v2.0.0 → v1.3.0`) 및 복구 후 `v1.3.0` 실행 | **PASS** | Phase 7a Windows Sandbox 실증 PASS (`2026-12-06 20:00`, `v2.0.0-migtest.3`, Auto=PASS/User=PASS) + Phase 7b `AppUpdateViewModel.RollbackToPreviousVersion` (`UI_09_AppUpdateViewModel_*`) + `UpdaterMigrationTests.IT_LC_02_*` (`net48` + `net10.0-windows`) |
+| **`MIG-05`** | v2 새 업데이트 화면에서 수동 롤백(`v2.0.0 → v1.3.0`) 및 복구된 `v1.3.0` 레거시 실번역 | **PASS** (Sandbox + **최종 패키지 실증**) | Phase 7a Windows Sandbox 실증 PASS(`v2.0.0-migtest.3`) + **Phase 7b 최종 패키지 격리 실증 PASS**: 새 `AppUpdatePage`에서 `[이전 버전으로 복구]` → `예(&Y)` → `v1.3.0` 복원·자동 재기동(`format=2`, `FileVersion=1.3.0.0`, `dotnet\` 보존) → 복구된 `v1.3.0` Gradio 서버(포트 `7860`)에서 `Test-TranslationSmoke.py --submit` 실번역(`Hangul=True`) PASS (아래 4절 참조) |
 
 ---
 
@@ -65,12 +65,53 @@
 | **xUnit 합계 (`Category!=RealEngine`)** | **224/224 PASS** | |
 | Python `Bridge.Tests` | **12/12 PASS** | |
 | 레거시 스위트 `LEG-01`~`LEG-06` (7개 스크립트) | **ALL PASS** | 전 스크립트 `HkcuGuard.ps1` 통과 |
-| `scripts/Package.ps1` (`MIG-02`) | **PASS** | `files=475`, 압축 `9 MB`, 비압축 `23.47 MB` / 100 MB 한도, ZIP SHA-256 `ecc9024e45ca19ebda70040f3828092e5d137b740f744954aee597cbf0836cf3` |
+| `scripts/Package.ps1` (`MIG-02`) | **PASS** | `files=475`, 압축 `9 MB`, 비압축 `23.47 MB` / 100 MB 한도, 최신 ZIP SHA-256 `b2d4191d83d571c07d3f2592c318f9a21978aa87d53a95e5a93850e90cef54b8` |
 | 패키지 설치본 `--probe-pages` (용어 0개) | **PASS** | `ViewerPage → GlossaryPage → QueuePage → HistoryPage → SettingsPage → EnginePage → MaintenancePage → LegacyWebUiPage → TranslatePage → ViewerPage → GlossaryPage` `STATUS=OK`, 로그 Error/Critical 0건 |
-| 보호 기준선 (`config.v3.toml`, `%LOCALAPPDATA%\PDFMathTranslate-Desktop`) | **불변** | `config.v3.toml` SHA-256 불변, 운영 설치본 항목 `18`개 불변 |
+| 패키지 설치본 격리 UI 실증 (`UI-10` + `MIG-05`) | **PASS** | 실제 `MaintenanceDialog` 창 오픈 + 새 `AppUpdatePage`에서 `v1.3.0` 복구 + 복구된 `v1.3.0` 레거시 실번역 PASS (4절 상세) |
+| 보호 기준선 (`HKCU Uninstall`, `%LOCALAPPDATA%\PDFMathTranslate-Desktop`) | **불변** | `HkcuGuard.ps1` 전 회 통과, 운영 설치본 항목 `18`개 불변 (`config.v3.toml`은 4.3절 참고) |
 
 ---
 
-## 4. 테스트 릴리스 안내
+## 4. 최종 패키지 격리 환경 실증 (`UI-10` & `MIG-05`, 2026-12-06 21:47~21:49)
+
+### 4.1 격리 실행 환경 및 구성
+- 대상 패키지: `dist/PDFMathTranslate-Desktop-v2.0.0-win64.zip` (SHA-256 `b2d4191d83d571c07d3f2592c318f9a21978aa87d53a95e5a93850e90cef54b8`)
+- 격리 경로: `%TEMP%\pmt-p7b-e2e-e19935ab\inst` (테스트 종료 시 전체 삭제)
+- 사전 준비:
+  1. 최종 v2 패키지 ZIP 전개 + `PDFMathTranslate-Updater.exe --provision-runtime --local-runtime-dir .devenv\downloads`로 `.NET 10.0.15` 앱 전용 런타임 로컬 설치.
+  2. 실제 `v2.10.2` / `BabelDOC v0.7.1` 엔진을 격리 폴더 `runtime\versions\v2.10.2\pdf2zh`에 복사.
+  3. 공식 `v1.3.0` ZIP(`https://github.com/july0718/PDFMathTranslate-Desktop/releases/download/v1.3.0/PDFMathTranslate-Desktop-v1.3.0-win64.zip`, SHA-256 `7F51FDF0EBDE...` 검증)을 `backups\app\v1.3.0`에 배치하고 format=3 영수증(`previousAppVersion=1.3.0`) 시드.
+  4. `PMT_UPDATER_SKIP_REGISTRY=1` 설정으로 호스트 `HKCU:\...\Uninstall\PDFMathTranslate-Desktop` 무변경 보장.
+- 테스트 지원용 소규모 보강(호환성 무영향):
+  - `src/Updater/UpdaterProgram.cs`: `PMT_UPDATER_SKIP_REGISTRY` / `PMT_UPDATER_REG_SUBKEY` 환경변수 지원(C# 5 호환).
+  - `src/App/Bootstrapper.cs`, `src/App/App.xaml.cs`, `src/App/Views/MainWindow.xaml.cs`: `--start-page <name>` 시작 화면 지정 옵션 추가.
+
+### 4.2 실증 결과
+1. **`UI-10` — 실제 유지보수 관리자 창 오픈 (`PASS`)**
+   - `PDFMathTranslate-Desktop.exe --start-page maintenance`로 패키지 v2 앱 기동(`PDFMathTranslate.App` PID `33340`, 창 제목 `PDFMathTranslate Desktop`).
+   - UIA로 `유지보수 · 저장공간 · 진단` 탭 선택 후 `유지보수 관리자 열기 (--maintenance)` 버튼 실행.
+   - 실제 독립 `PDFMathTranslate-Updater.exe` WinForms 창(PID `42000`, 제목 `PDFMathTranslate Desktop — 설치 및 유지보수 관리자`)이 정상 표시됨을 확인:
+     - 표시 컨트롤 확인: `개요 / 업데이트`, `설치 경로`, `데스크톱 앱 버전: v2.0.0`, `설치된 번역 엔진: v2.10.2 / BabelDOC v0.7.1`, `권장 안정 엔진: v2.10.2 / BabelDOC v0.7.1`, `전체 저장공간: 1.65 GB`, `설치 상태: 설치됨`, `데스크톱 앱 실행`, `데스크톱 앱 업데이트…`, `설치 폴더 열기`, `새로고침`.
+   - 창 종료 후 `PDFMathTranslate-Updater.exe` 프로세스 정상 종료 확인.
+2. **`MIG-05` — 새 Phase 7b 업데이트 화면에서 `v1.3.0` 복구 + 레거시 실번역 (`PASS`)**
+   - 동일 패키지 v2 앱에서 `앱 업데이트 · 복구` 탭(`AppUpdatePage`)으로 전환 → `[이전 버전으로 복구]` 클릭 → 확인 대화상자(`이전 버전으로 복구`)에서 `예(&Y)` 승인.
+   - `app-updates.log` 기준 `21:48:50` 수동 롤백 시작 → `21:49:09` 완료(약 19초):
+     - `updates\app\update-state.json`: `state=RolledBack`, `phase=ManualRollback`
+     - `desktop-install.json`: `format=2`, `appVersion=1.3.0`
+     - `PDFMathTranslate-Desktop.exe`: `FileVersion=1.3.0.0`
+     - `dotnet\host\fxr\10.0.15\hostfxr.dll`: **보존(`True`)**
+   - 복구된 `v1.3.0` `PDFMathTranslate-Desktop.exe`(PID `13844`)가 자동 재기동되고 자체 Gradio WebUI 서버(`http://127.0.0.1:7860`, 리스너 PID `47656`)가 정상 대기 상태 도달.
+   - 복구된 `v1.3.0` 실서버에 대해 `tests/legacy/Test-TranslationSmoke.py --port 7860 --pid 47656 --submit` 실행:
+     - 영→한 번역(`SiliconFlowFree`) 완료, 다운로드 PDF 검증(`177,495 bytes`, `Pages=2`, `Hangul=True`, `English=True`, `PASS: Both Korean-only (mono) and bilingual (dual) PDFs verified.`).
+
+### 4.3 호스트 보호 기준선 확인
+- `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop*`: **`HkcuGuard.ps1` PASS (100% 불변)**
+- `%LOCALAPPDATA%\PDFMathTranslate-Desktop`: **항목 `18`개 100% 불변**
+- `%USERPROFILE%\.config\pdf2zh\config.v3.toml` 참고 사항:
+  - 복구된 `v1.3.0` 자체의 `pdf2zh --gui`가 실번역 요청을 처리할 때 `disable_config_auto_save = false` 기본 동작으로 마지막 번역 UI 옵션(`siliconflowfree = true`, `lang_in = "en"`, `lang_out = "ko"`, `no_mono = true`, `no_dual = false`)을 자동 저장하여 해시가 `ABD93A9F...` → `4D28C6C4...`로 갱신됨. 기존 API 키 및 상세 설정은 변경되지 않았음.
+
+---
+
+## 5. 테스트 릴리스 안내
 - 현 시점에서는 `july0718/PDFMathTranslate-Desktop-MigrationTest`에 새 테스트 릴리스(`v2.0.0-migtest.4` 등)를 게시하지 않았습니다.
-- 만약 (a) Phase 7b UI가 반영된 패키지(`ecc9024e...`)로 Sandbox 수동 시연을 원하시거나, (b) `MIG-04`를 실제 GitHub 테스트 저장소 경유로 별도 Sandbox에서 재검증(의도적 핸드셰이크 실패 빌드 게시)하고자 하시면 지시해 주세요. 지시 시에만 테스트 저장소에 게시하겠습니다.
+- 로컬 최종 패키지로 `UI-10`과 `MIG-05` 격리 실증을 모두 완료했으므로, 사용자 승인 시 바로 Phase 8로 진행할 수 있습니다.

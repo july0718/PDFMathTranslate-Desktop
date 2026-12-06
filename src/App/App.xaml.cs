@@ -52,6 +52,7 @@ public partial class App : Application
                 _bootstrapper.InstallRoot);
 
             var mainWindow = _bootstrapper.Services.GetRequiredService<MainWindow>();
+            mainWindow.SetInitialPageByName(_bootstrapper.StartPageName);
             MainWindow = mainWindow;
 
             string? probeOut = _bootstrapper.ProbeShellOutputPath;
