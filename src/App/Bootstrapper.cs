@@ -238,7 +238,8 @@ public sealed class Bootstrapper : IAsyncDisposable
             userDataRoot,
             backend,
             sp.GetRequiredService<SettingsService>(),
-            sp.GetRequiredService<ISecretStore>()));
+            sp.GetRequiredService<ISecretStore>(),
+            sp.GetRequiredService<LogRedactor>()));
         builder.Services.AddSingleton<LocalizationService>();
         builder.Services.AddSingleton<DocumentTokenRegistry>();
         builder.Services.AddSingleton(_ => new SharedViewerEnvironmentProvider(userDataRoot));

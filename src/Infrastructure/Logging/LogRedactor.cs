@@ -14,6 +14,8 @@ public sealed class LogRedactor
 
     private static readonly Regex BearerRegex = new(@"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", RegexOptions.Compiled);
     private static readonly Regex SkKeyRegex = new(@"(?i)\bsk-[A-Za-z0-9\-_*•]{4,}", RegexOptions.Compiled);
+    private static readonly Regex GoogleApiKeyRegex = new(@"\bAIza[0-9A-Za-z\-_]{20,}", RegexOptions.Compiled);
+    private static readonly Regex KeyValueSecretRegex = new(@"(?i)((?:api[_-]?key|auth[_-]?key|secret[_-]?key|access[_-]?token)[""']?\s*[:=]\s*[""']?)([^\s""',}\]]{4,})", RegexOptions.Compiled);
     private static readonly Regex QuerySecretRegex = new(@"(?i)([?&](?:api[_-]?key|key|token|secret)=)([^&\s""']+)", RegexOptions.Compiled);
     private static readonly Regex WinUserBackslashRegex = new(@"(?i)[A-Za-z]:\\{1,2}Users\\{1,2}[^\\/\s""'<>|,;:\)\]]+", RegexOptions.Compiled);
     private static readonly Regex WinUserSlashRegex = new(@"(?i)[A-Za-z]:/Users/[^/\s""'<>|,;:\)\]]+", RegexOptions.Compiled);
@@ -72,6 +74,8 @@ public sealed class LogRedactor
 
         result = BearerRegex.Replace(result, "$1[REDACTED]");
         result = SkKeyRegex.Replace(result, "sk-***");
+        result = GoogleApiKeyRegex.Replace(result, "AIza***");
+        result = KeyValueSecretRegex.Replace(result, "$1[REDACTED]");
         result = QuerySecretRegex.Replace(result, "$1[REDACTED]");
 
         foreach (string profile in _userProfiles)

@@ -5,6 +5,8 @@ from typing import Iterable, List
 
 _BEARER_RE = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*")
 _SK_RE = re.compile(r"(?i)\bsk-[A-Za-z0-9\-_*•]{4,}")
+_GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}")
+_KV_SECRET_RE = re.compile(r"(?i)((?:api[_-]?key|auth[_-]?key|secret[_-]?key|access[_-]?token)[\"']?\s*[:=]\s*[\"']?)([^\s\"',}\]]{4,})")
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:api[_-]?key|key|token|secret)=)([^&\s\"']+)")
 _WIN_USER_BS_RE = re.compile(r"(?i)[A-Za-z]:\\{1,2}Users\\{1,2}[^\\/\s\"'<>|,;:\)\]]+")
 _WIN_USER_FS_RE = re.compile(r"(?i)[A-Za-z]:/Users/[^/\s\"'<>|,;:\)\]]+")
@@ -30,6 +32,8 @@ class Redactor:
             result = result.replace(secret, "[REDACTED]")
         result = _BEARER_RE.sub(r"\1[REDACTED]", result)
         result = _SK_RE.sub("sk-***", result)
+        result = _GOOGLE_KEY_RE.sub("AIza***", result)
+        result = _KV_SECRET_RE.sub(r"\1[REDACTED]", result)
         result = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", result)
         return result
 

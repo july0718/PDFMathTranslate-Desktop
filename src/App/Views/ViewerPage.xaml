@@ -59,9 +59,11 @@
                 <ui:Button Content="◀"
                            Margin="0,0,4,4"
                            ToolTip="이전 페이지"
+                           AutomationProperties.Name="이전 페이지"
                            Command="{Binding PreviousPageCommand}" />
                 <ui:TextBox Width="56"
                             Margin="0,0,4,4"
+                            AutomationProperties.Name="페이지 번호"
                             Text="{Binding PageInputText, UpdateSourceTrigger=PropertyChanged}"
                             KeyDown="OnPageInputKeyDown" />
                 <TextBlock VerticalAlignment="Center" Margin="0,0,4,4" FontSize="13">
@@ -71,11 +73,13 @@
                 <ui:Button Content="▶"
                            Margin="0,0,10,4"
                            ToolTip="다음 페이지"
+                           AutomationProperties.Name="다음 페이지"
                            Command="{Binding NextPageCommand}" />
 
                 <!-- Zoom -->
                 <ComboBox Width="116"
                           Margin="0,0,10,4"
+                          AutomationProperties.Name="확대 배율"
                           ItemsSource="{Binding ScaleChoices}"
                           DisplayMemberPath="DisplayName"
                           SelectedItem="{Binding SelectedScale}" />
@@ -83,6 +87,7 @@
                 <!-- Search -->
                 <ui:TextBox Width="160"
                             Margin="0,0,4,4"
+                            AutomationProperties.Name="본문 검색어"
                             PlaceholderText="본문 검색"
                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                             KeyDown="OnSearchKeyDown" />

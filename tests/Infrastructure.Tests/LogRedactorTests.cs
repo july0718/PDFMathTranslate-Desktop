@@ -60,4 +60,23 @@ public sealed class LogRedactorTests
         Assert.DoesNotContain(@"C:\\Users\\devuser", redacted, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("<USER>", redacted, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void UT_SEC_01_Redact_MasksGoogleKeysAndKeyValueSecrets()
+    {
+        var redactor = new LogRedactor();
+        string raw =
+            "Invalid Google key AIzaSyDummyTestKey1234567890abcdef " +
+            "{\"deepl_auth_key\": \"abc12345-dead-beef:fx\", \"secret_key\": \"my-raw-secret-777\"} " +
+            "access_token=tok_live_9876543210";
+
+        string redacted = redactor.Redact(raw);
+
+        Assert.DoesNotContain("AIzaSyDummyTestKey1234567890abcdef", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc12345-dead-beef:fx", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("my-raw-secret-777", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok_live_9876543210", redacted, StringComparison.Ordinal);
+        Assert.Contains("AIza***", redacted, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", redacted, StringComparison.Ordinal);
+    }
 }

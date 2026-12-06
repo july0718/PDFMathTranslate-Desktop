@@ -113,8 +113,19 @@ try {
     $appFilesPath = Join-Path $stageDir 'app-files.json'
     [IO.File]::WriteAllText($appFilesPath, ($appFilesManifest | ConvertTo-Json -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
 
+    # Always emit POSIX forward-slash ZIP entry names (Windows PowerShell 5.1's CreateFromDirectory emits backslashes, which violate v1.3.0 UnsafeZipRegex)
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false)
+    $allZipFiles = Get-ChildItem -LiteralPath $stageDir -Recurse -File | Sort-Object { $_.FullName.Substring($stageDir.Length + 1).Replace('\', '/').ToLowerInvariant() }
+    $zipArchive = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($zf in $allZipFiles) {
+            $entryName = $zf.FullName.Substring($stageDir.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zipArchive, $zf.FullName, $entryName, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $zipArchive.Dispose()
+    }
 
     # Validate packaged release ZIP against MIG-02 rules (v1.3.0 UnsafeZipRegex, <100MB uncompressed, FileVersion, app-files.json)
     $pkgRulesScript = Join-Path $PSScriptRoot 'Test-PackageRules.ps1'

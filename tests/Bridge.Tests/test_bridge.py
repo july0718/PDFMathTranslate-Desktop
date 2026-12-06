@@ -435,14 +435,19 @@ class BridgeProtocolTests(unittest.TestCase):
             r = Redactor()
             sample = (
                 r"Incorrect API key provided: sk-xxxx*****1234 and sk-proj-abc••••9999 "
+                r"gemini=AIzaSyDummyTestKey1234567890abcdef auth_key=deepl-xyz-9999:fx "
                 r"at C:\Users\alice\Desktop\a.pdf and C:/Users/bob/docs/b.pdf"
             )
             masked = r.mask(sample)
             self.assertNotIn("sk-xxxx*****1234", masked)
             self.assertNotIn("sk-proj-abc••••9999", masked)
+            self.assertNotIn("AIzaSyDummyTestKey1234567890abcdef", masked)
+            self.assertNotIn("deepl-xyz-9999:fx", masked)
             self.assertNotIn(r"C:\Users\alice", masked)
             self.assertNotIn("C:/Users/bob", masked)
             self.assertIn("sk-***", masked)
+            self.assertIn("AIza***", masked)
+            self.assertIn("[REDACTED]", masked)
             self.assertIn("<USER>", masked)
         finally:
             sys.path.pop(0)

@@ -45,9 +45,27 @@ public sealed class BridgeProcessLauncher
         };
         if (!string.IsNullOrWhiteSpace(options.HomeDirectoryOverride))
         {
-            Directory.CreateDirectory(options.HomeDirectoryOverride);
-            envOverrides["USERPROFILE"] = options.HomeDirectoryOverride;
-            envOverrides["HOME"] = options.HomeDirectoryOverride;
+            string homeFull = Path.GetFullPath(options.HomeDirectoryOverride);
+            Directory.CreateDirectory(homeFull);
+            string appData = Path.Combine(homeFull, "AppData", "Roaming");
+            string localAppData = Path.Combine(homeFull, "AppData", "Local");
+            string xdgConfig = Path.Combine(homeFull, ".config");
+            string xdgCache = Path.Combine(homeFull, ".cache");
+            Directory.CreateDirectory(appData);
+            Directory.CreateDirectory(localAppData);
+            Directory.CreateDirectory(xdgConfig);
+            Directory.CreateDirectory(xdgCache);
+            envOverrides["USERPROFILE"] = homeFull;
+            envOverrides["HOME"] = homeFull;
+            if (homeFull.Length >= 2 && homeFull[1] == ':')
+            {
+                envOverrides["HOMEDRIVE"] = homeFull.Substring(0, 2);
+                envOverrides["HOMEPATH"] = homeFull.Substring(2);
+            }
+            envOverrides["APPDATA"] = appData;
+            envOverrides["LOCALAPPDATA"] = localAppData;
+            envOverrides["XDG_CONFIG_HOME"] = xdgConfig;
+            envOverrides["XDG_CACHE_HOME"] = xdgCache;
         }
 
         string[] envRemovals = { "PDF2ZH_*" };

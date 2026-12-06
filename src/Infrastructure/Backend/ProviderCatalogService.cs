@@ -3,6 +3,7 @@ using System.Text.Json;
 using PDFMathTranslate.Core.Abstractions;
 using PDFMathTranslate.Core.Domain;
 using PDFMathTranslate.Core.Services;
+using PDFMathTranslate.Infrastructure.Logging;
 
 namespace PDFMathTranslate.Infrastructure.Backend;
 
@@ -32,6 +33,7 @@ public sealed class ProviderCatalogService
     private readonly ITranslationBackend? _backend;
     private readonly SettingsService _settingsService;
     private readonly ISecretStore _secretStore;
+    private readonly LogRedactor? _redactor;
     private ProviderSchema? _memoryCache;
     private string? _memoryCacheTag;
 
@@ -41,12 +43,14 @@ public sealed class ProviderCatalogService
         string userDataRoot,
         ITranslationBackend? backend,
         SettingsService settingsService,
-        ISecretStore secretStore)
+        ISecretStore secretStore,
+        LogRedactor? redactor = null)
     {
         _cacheDir = Path.Combine(Path.GetFullPath(userDataRoot), "cache");
         _backend = backend;
         _settingsService = settingsService;
         _secretStore = secretStore;
+        _redactor = redactor;
     }
 
     public static bool RequiresExternalCommandWarning(string? engineType)
@@ -138,7 +142,9 @@ public sealed class ProviderCatalogService
             {
                 if (string.IsNullOrWhiteSpace(kv.Value)) continue;
                 string secretKey = BuildProfileSecretKey(profileId, kv.Key);
-                await _secretStore.SetAsync(secretKey, kv.Value.Trim(), ct).ConfigureAwait(false);
+                string trimmedSecret = kv.Value.Trim();
+                _redactor?.RegisterSecret(trimmedSecret);
+                await _secretStore.SetAsync(secretKey, trimmedSecret, ct).ConfigureAwait(false);
                 secretRefs[kv.Key] = secretKey;
             }
         }

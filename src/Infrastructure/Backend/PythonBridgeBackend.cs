@@ -190,6 +190,7 @@ public sealed class PythonBridgeBackend : ITranslationBackend
         if (request.Secrets is not null)
         {
             jobRedactor.RegisterSecrets(request.Secrets.Values);
+            _redactor.RegisterSecrets(request.Secrets.Values);
         }
 
         string jobRoot = Directory.GetParent(request.WorkDir)?.FullName ?? request.WorkDir;

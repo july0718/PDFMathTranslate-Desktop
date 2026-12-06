@@ -227,7 +227,15 @@ class BrokenApp {
         File.WriteAllText(Path.Combine(installRoot, "engine-manifest.json"), BuildManifestJson("2.0.0", null), new UTF8Encoding(false));
         CompileMockExe(Path.Combine(installRoot, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
         Directory.CreateDirectory(Path.Combine(installRoot, "userdata"));
-        File.WriteAllText(Path.Combine(installRoot, "userdata", "settings.json"), "{\"theme\":\"dark\"}", new UTF8Encoding(false));
+        string settingsFile = Path.Combine(installRoot, "userdata", "settings.json");
+        string secretsFile = Path.Combine(installRoot, "userdata", "secrets.dat");
+        string jobsDbFile = Path.Combine(installRoot, "userdata", "jobs.db");
+        File.WriteAllText(settingsFile, "{\"theme\":\"dark\"}", new UTF8Encoding(false));
+        File.WriteAllBytes(secretsFile, new byte[] { 0x01, 0x02, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD });
+        File.WriteAllText(jobsDbFile, "SQLite format 3\0mock-jobs-db-payload", new UTF8Encoding(false));
+        string settingsShaBefore = EngineManager.ComputeSha256(settingsFile);
+        string secretsShaBefore = EngineManager.ComputeSha256(secretsFile);
+        string jobsDbShaBefore = EngineManager.ComputeSha256(jobsDbFile);
         Directory.CreateDirectory(Path.Combine(installRoot, "runtime", "versions", "v2.10.2", "pdf2zh", "pdf2zh_files"));
         File.WriteAllText(Path.Combine(installRoot, "runtime", "versions", "v2.10.2", "pdf2zh", "pdf2zh_files", "doc.dual.pdf"), "pdf-bytes", new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(installRoot, "desktop-install.json"),
@@ -313,7 +321,10 @@ class Launcher201 {
             Assert.Equal("app/2.0.0", Convert.ToString(receipt201["previousAppDir"]));
             Assert.Equal("v2.10.2", Convert.ToString(receipt201["activeTag"]));
             Assert.Equal("2.0.1", InstallRegistry.ReadDisplayVersion(testRegKey));
-            Assert.Equal("{\"theme\":\"dark\"}", File.ReadAllText(Path.Combine(installRoot, "userdata", "settings.json"), Encoding.UTF8));
+            Assert.Equal("{\"theme\":\"dark\"}", File.ReadAllText(settingsFile, Encoding.UTF8));
+            Assert.Equal(settingsShaBefore, EngineManager.ComputeSha256(settingsFile));
+            Assert.Equal(secretsShaBefore, EngineManager.ComputeSha256(secretsFile));
+            Assert.Equal(jobsDbShaBefore, EngineManager.ComputeSha256(jobsDbFile));
             Assert.Equal("pdf-bytes", File.ReadAllText(Path.Combine(installRoot, "runtime", "versions", "v2.10.2", "pdf2zh", "pdf2zh_files", "doc.dual.pdf"), Encoding.UTF8));
             Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
 
@@ -331,6 +342,10 @@ class Launcher201 {
             Assert.Equal("app/2.0.0", Convert.ToString(receiptRb["activeAppDir"]));
             Assert.Equal("2.0.0", InstallRegistry.ReadDisplayVersion(testRegKey));
             Assert.Equal("RolledBack", UpdateCoordinator.ReadState(installRoot).State);
+            // RE-05: settings.json, secrets.dat, jobs.db must be byte-for-byte identical after both update and rollback
+            Assert.Equal(settingsShaBefore, EngineManager.ComputeSha256(settingsFile));
+            Assert.Equal(secretsShaBefore, EngineManager.ComputeSha256(secretsFile));
+            Assert.Equal(jobsDbShaBefore, EngineManager.ComputeSha256(jobsDbFile));
         }
         finally
         {

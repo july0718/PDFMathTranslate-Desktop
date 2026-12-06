@@ -9,6 +9,9 @@
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </Page.Resources>
+    <Page.InputBindings>
+        <KeyBinding Modifiers="Control" Key="Return" Command="{Binding StartTranslationCommand}" />
+    </Page.InputBindings>
 
     <Grid Margin="20">
         <Grid.RowDefinitions>
@@ -86,7 +89,9 @@
                                        Appearance="Secondary"
                                        Command="{Binding ClearDocumentsCommand}" />
                         </DockPanel>
-                        <ListView ItemsSource="{Binding Documents}" BorderThickness="0">
+                        <ListView ItemsSource="{Binding Documents}"
+                                  AutomationProperties.Name="추가된 문서 목록"
+                                  BorderThickness="0">
                             <ListView.ItemTemplate>
                                 <DataTemplate>
                                     <Grid Margin="0,4">
@@ -205,6 +210,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ComboBox Grid.Column="0"
+                                      AutomationProperties.Name="원문 언어"
                                       ItemsSource="{Binding Languages}"
                                       DisplayMemberPath="DisplayName"
                                       SelectedValuePath="Code"
@@ -219,6 +225,7 @@
 
                         <TextBlock Text="번역 언어" FontSize="13" Margin="0,0,0,4" />
                         <ComboBox Margin="0,0,0,12"
+                                  AutomationProperties.Name="번역 언어"
                                   ItemsSource="{Binding Languages}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedValuePath="Code"
@@ -234,6 +241,7 @@
                                        Click="OnNavigateToSettingsClick" />
                         </DockPanel>
                         <ComboBox Margin="0,0,0,12"
+                                  AutomationProperties.Name="번역 서비스"
                                   ItemsSource="{Binding SavedProfiles}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedItem="{Binding SelectedSavedProfile}" />
@@ -283,6 +291,8 @@
                                             <DockPanel Margin="0,2">
                                                 <ui:Button DockPanel.Dock="Right"
                                                            Content="✕"
+                                                           ToolTip="첨부 용어집 제거"
+                                                           AutomationProperties.Name="첨부 용어집 제거"
                                                            Appearance="Secondary"
                                                            Padding="6,2"
                                                            Command="{Binding DataContext.RemoveAttachedGlossaryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
@@ -303,6 +313,7 @@
 
                         <TextBlock Text="페이지 범위 (선택, 예: 1-3, 5)" FontSize="13" Margin="0,0,0,4" />
                         <ui:TextBox Margin="0,0,0,12"
+                                    AutomationProperties.Name="페이지 범위"
                                     PlaceholderText="비워두면 전체 번역"
                                     Text="{Binding Pages, UpdateSourceTrigger=PropertyChanged}" />
 
@@ -312,7 +323,8 @@
                                        Margin="6,0,0,0"
                                        Content="찾아보기"
                                        Click="OnBrowseOutputFolderClick" />
-                            <ui:TextBox Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" />
+                            <ui:TextBox AutomationProperties.Name="저장 폴더"
+                                        Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}" />
                         </DockPanel>
 
                         <!-- Advanced translation options (all 06_FEATURE_MAPPING A-items; no watermark_output_mode / table_model) -->
