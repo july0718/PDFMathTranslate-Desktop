@@ -89,12 +89,11 @@ For detailed installer and CLI options, see [docs/INSTALL.md](docs/INSTALL.md).
   - Automated suites: `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06` + `HkcuGuard`), and zero-console verification (`RE-06`).
   - Profile-isolated real-engine bridge tests (`IT-BR-02`–`09`, `RE-01`, `RE-04` invalid key, `RE-05` userdata preservation across update/rollback) with host `config.v3.toml` SHA-256 unchanged.
   - Performance measurements: 1,000-page PDF first render `206 ms` (`PT-01`), page jump `184.4 ms` (`PT-02`), compare-mode WebView2 memory `479.9 MB` private (`PT-03`), cold start avg `2,264.7 ms` / max `2,789 ms` (`PT-04`).
-  - Isolated packaged UI verification (`UI-10`, `MIG-05` rollback to `v1.3.0` + live `LEG-07` legacy translation) and Windows Sandbox migration tests (`MIG-01/03/05/07`).
+  - Isolated packaged UI verification (`UI-10`, `MIG-05` rollback to `v1.3.0` + live `LEG-07` legacy translation), live GitHub RC upgrade & failure rollback (`MIG-01`, `RE-08`), and clean Windows 11 Sandbox fresh `Setup.exe` install + real Mono/Dual translation (`RE-07`).
 - **Partial / Unverified Limitations:**
   - **`UI-12` (Localization — Partial):** Runtime `ko`/`en` resource switching (`Strings.{ko,en}.resx`, zero missing keys) updates all 9 main navigation items live; interior static labels/descriptions on sub-pages remain in Korean in `v2.0.0` and will expand to full English in a follow-up minor release.
   - **`RE-02` (300–500 page large-document real translation):** Not executed due to free external API limits and runtime duration.
   - **`RE-03` (≥ 60-minute continuous UI soak test):** Not executed as a 60-minute live soak run.
-  - **RC Pre-Release Final Checks (`MIG-01` final package, `RE-07` clean Windows Sandbox fresh `Setup.exe` install + translation, `RE-08` real GitHub-hosted failure rollback):** Executed during RC validation prior to final `v2.0.0` release.
 
 ## Building from Source
 

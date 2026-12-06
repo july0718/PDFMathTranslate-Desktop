@@ -238,20 +238,26 @@ function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$S
                 $inStream = $response.GetResponseStream()
                 $outStream = [IO.File]::Create($DestinationZip)
                 try {
-                    $buffer = New-Object byte[] 131072
+                    $buffer = New-Object byte[] 1048576
                     $downloaded = [long]0
-                    $lastReportedPct = -10
+                    $lastReportedPct = -5
+                    $lastProgressPct = -1
                     $sw = [Diagnostics.Stopwatch]::StartNew()
                     while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
                         $outStream.Write($buffer, 0, $read)
                         $downloaded += $read
                         if ($totalBytes -gt 0) {
                             $pct = [int][Math]::Floor(($downloaded * 100.0) / $totalBytes)
-                            $mbDone = [Math]::Round($downloaded / 1MB, 1)
-                            $mbTotal = [Math]::Round($totalBytes / 1MB, 1)
-                            Write-Progress -Activity 'PDFMathTranslate 공식 배포본 다운로드 중' -Status "$mbDone MB / $mbTotal MB ($pct%)" -PercentComplete $pct
-                            if ($pct -ge $lastReportedPct + 10 -or $pct -eq 100) {
+                            if (-not $NonInteractive -and $pct -gt $lastProgressPct) {
+                                $lastProgressPct = $pct
+                                $mbDone = [Math]::Round($downloaded / 1MB, 1)
+                                $mbTotal = [Math]::Round($totalBytes / 1MB, 1)
+                                Write-Progress -Activity 'PDFMathTranslate 공식 배포본 다운로드 중' -Status "$mbDone MB / $mbTotal MB ($pct%)" -PercentComplete $pct
+                            }
+                            if ($pct -ge $lastReportedPct + 5 -or $pct -eq 100) {
                                 $lastReportedPct = $pct
+                                $mbDone = [Math]::Round($downloaded / 1MB, 1)
+                                $mbTotal = [Math]::Round($totalBytes / 1MB, 1)
                                 Write-Host ("  진행률: {0,3}% ({1:N1} MB / {2:N1} MB)" -f $pct, $mbDone, $mbTotal)
                             }
                         } elseif ($sw.Elapsed.TotalSeconds -ge 3) {
@@ -260,7 +266,9 @@ function Invoke-EngineDownload([string]$Url, [string]$DestinationZip, [string]$S
                             $sw.Restart()
                         }
                     }
-                    Write-Progress -Activity 'PDFMathTranslate 공식 배포본 다운로드 중' -Completed
+                    if (-not $NonInteractive) {
+                        Write-Progress -Activity 'PDFMathTranslate 공식 배포본 다운로드 중' -Completed
+                    }
                 } finally {
                     $outStream.Dispose()
                     $inStream.Dispose()
@@ -760,13 +768,13 @@ try {
         $updPath = Join-Path $rootPath $updater
         if ([IO.File]::Exists($updPath)) {
             Write-Host '앱 전용 .NET 10 런타임 확인 및 구성 중...'
-            $rtArgs = @('--provision-runtime', '--install-root', $rootPath)
+            $rtArgLine = '--provision-runtime --install-root "' + $rootPath.TrimEnd('\') + '"'
             if (-not [string]::IsNullOrWhiteSpace($LocalRuntimeDir)) {
-                $rtArgs += @('--local-runtime-dir', $LocalRuntimeDir)
+                $rtArgLine += ' --local-runtime-dir "' + $LocalRuntimeDir.TrimEnd('\') + '"'
             }
-            & $updPath @rtArgs
-            if ($LASTEXITCODE -ne 0) {
-                throw "앱 전용 .NET 10 런타임 구성에 실패했습니다 (종료 코드 $LASTEXITCODE)."
+            $pRt = Start-Process -FilePath $updPath -ArgumentList $rtArgLine -Wait -PassThru -WindowStyle Hidden
+            if ($pRt.ExitCode -ne 0) {
+                throw "앱 전용 .NET 10 런타임 구성에 실패했습니다 (종료 코드 $($pRt.ExitCode))."
             }
         }
     }

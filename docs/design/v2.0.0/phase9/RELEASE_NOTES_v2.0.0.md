@@ -36,13 +36,12 @@
 - 자동화 스위트: `.NET` xUnit **229/229 PASS**, Python 브리지 **12/12 PASS**, 레거시 7종(`LEG-01`~`06`, `HkcuGuard`) **ALL PASS**, 전 과정 무콘솔 검증(`RE-06`) **PASS**.
 - 사용자 프로필 격리 실엔진 통합 테스트(`IT-BR-02`~`09`, `RE-01`, `RE-04` 잘못된 키, `RE-05` 업데이트·롤백 후 `userdata` 보존) 및 호스트 `config.v3.toml` 해시 불변 확인.
 - 성능 측정: 1,000p 첫 페이지 표시 `206 ms`(`PT-01`), 페이지 이동 `184.4 ms`(`PT-02`), 비교 모드 WebView2 메모리 `479.9 MB`(`PT-03`), 패키지 콜드 스타트 평균 `2,264.7 ms` / 최대 `2,789 ms`(`PT-04`).
-- 최종 패키지 격리 실증(`UI-10` 유지보수 관리자 창 오픈, `MIG-05` `v2.0.0 → v1.3.0` 롤백 + 복구된 `v1.3.0` 레거시 실번역 `LEG-07`) 및 Windows Sandbox 마이그레이션(`MIG-01/03/05/07`).
+- 최종 패키지 격리 실증(`UI-10` 유지보수 관리자 창 오픈, `MIG-05` `v2.0.0 → v1.3.0` 롤백 + 복구된 `v1.3.0` 레거시 실번역 `LEG-07`), 실 GitHub 테스트 저장소 경유 업그레이드(`MIG-01`)·실패 자동 롤백(`RE-08`), 클린 Windows 11 Sandbox(`GlobalDotNet=False`, `VC++x64=False`, `WebView2` OS 기본 내장)에서 `Setup.exe` 최초 설치(34.6초) + `vc_redist.x64` 설치 + `--probe-pages` + Mono/Dual 실번역(`RE-07`) 통과.
 
 ### 미검증 / 알려진 제한 사항 (필수 고지)
 - **`UI-12` (다국어 부분 충족):** `LocalizationService`와 `Strings.{ko,en}.resx`(누락 키 0건)를 통해 좌측 내비게이션 9개 항목과 핵심 리소스 키의 실시간 한/영 전환을 지원합니다. 다만 각 하위 페이지 내부의 정적 라벨·안내 문구·버튼 텍스트는 `v2.0.0`에서 한국어 기본으로 유지되며, 전체 화면 영문화는 후속 마이너 버전에서 확장 예정입니다.
 - **`RE-02` (300~500페이지 대용량 실번역) 미실행:** 무료 외부 API(`SiliconFlowFree`) 호출 제한 및 장시간 소요 사유로 본 릴리스에서는 실측하지 않았습니다.
 - **`RE-03` (60분 이상 장시간 연속 UI 소크 테스트) 미실행:** 60분 연속 실측은 미실행 상태입니다(대기열 4 Hz 스로틀링 및 비-UI 스레드 갱신 차단은 자동화 테스트로 검증).
-- **RC 최종 실증 예정 항목 (`RC_VERIFICATION_PLAN.md` 참조):** 최종 패키지 `v1.3.0 → v2.0.0` 업그레이드 재시험(`MIG-01`), 클린 Windows Sandbox `Setup.exe` 최초 설치·번역(`RE-07`), 실제 GitHub 테스트 저장소 경유 실패 롤백(`RE-08`).
 - **코드 서명:** Authenticode 코드 서명이 없는 오픈소스 배포본이므로 Windows SmartScreen 경고가 표시될 수 있습니다. 반드시 공식 `.sha256` 체크섬으로 무결성을 확인하세요.
 
 ---
@@ -53,9 +52,8 @@
 **PDFMathTranslate Desktop v2.0.0** introduces a native Windows fluent desktop UI (WPF + WPF-UI on an app-local `.NET 10.0.15` runtime), direct Python stdio bridge (zero open TCP port by default), multi-document queue & SQLite job history, built-in `PDF.js 6.5.438` single/side-by-side sync viewer, 24-provider dynamic settings with DPAPI encryption, CSV glossary management, unified in-app lifecycle tools, seamless `v1.3.0 → v2.0.0` upgrade & rollback, and an opt-in Legacy WebUI mode.
 
 ### Verified vs. Known Limitations
-- **Verified:** Windows x64 build (0w/0e), `MIG-02` rules (`23.47 MB` / `100 MB`), `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06`), profile-isolated real-engine tests (`IT-BR-02`–`09`, `RE-01`, `RE-04`, `RE-05`, `RE-06`), performance targets (`PT-01`–`PT-04`), isolated packaged `UI-10`/`MIG-05`/`LEG-07`, and Windows Sandbox `MIG-01/03/05/07`.
+- **Verified:** Windows x64 build (0w/0e), `MIG-02` rules (`23.47 MB` / `100 MB`), `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06`), profile-isolated real-engine tests (`IT-BR-02`–`09`, `RE-01`, `RE-04`, `RE-05`, `RE-06`), performance targets (`PT-01`–`PT-04`), isolated packaged `UI-10`/`MIG-05`/`LEG-07`, live GitHub RC `MIG-01` & `RE-08`, and clean Windows 11 Sandbox fresh `Setup.exe` install + real Mono/Dual Korean translation (`RE-07`).
 - **Partial / Unverified:**
   - **`UI-12` (Localization — Partial):** Live `ko`/`en` switching covers `Strings.{ko,en}.resx` (zero missing keys) and all 9 main navigation items; interior static labels on sub-pages remain Korean in `v2.0.0` and will expand to full English in a subsequent minor release.
   - **`RE-02` (300–500 page large-document real translation):** Not executed (free external API limits & duration).
   - **`RE-03` (≥ 60-minute continuous UI soak test):** Not executed as a live 60-minute soak run.
-  - **RC Final Verification Gate:** Final-package `MIG-01`, clean Windows Sandbox `RE-07`, and real GitHub-hosted failure rollback `RE-08` (see `RC_VERIFICATION_PLAN.md`).

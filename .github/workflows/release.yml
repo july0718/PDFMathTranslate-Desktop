@@ -136,12 +136,11 @@ jobs:
               - Automated suites: `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06` + `HkcuGuard`), and zero-console-popup verification (`RE-06`).
               - Profile-isolated real-engine bridge tests (`IT-BR-02`–`09`, `RE-01`, `RE-04` invalid key, `RE-05` userdata preservation across update/rollback) with host `config.v3.toml` SHA-256 unchanged.
               - Performance targets: 1,000-page PDF first render `206 ms` (`PT-01`), page jump `184.4 ms` (`PT-02`), compare-mode WebView2 memory `479.9 MB` private (`PT-03`), cold start avg `2,264.7 ms` / max `2,789 ms` (`PT-04`).
-              - Isolated packaged UI verification (`UI-10` Maintenance Manager launch, `MIG-05` v2.0.0 → v1.3.0 manual rollback + live legacy translation `LEG-07`) and Windows Sandbox `v1.3.0` → `v2.0.0` migration tests (`MIG-01/03/05/07`).
+              - Isolated packaged UI verification (`UI-10` Maintenance Manager launch, `MIG-05` v2.0.0 → v1.3.0 manual rollback + live legacy translation `LEG-07`), live GitHub RC upgrade & rollback (`MIG-01`, `RE-08`), and clean Windows 11 Sandbox fresh `Setup.exe` install + real Mono/Dual Korean translation (`RE-07`; clean OS had `GlobalDotNet=False`, `VC++x64=False` installed per prerequisites, `WebView2` pre-installed by Windows 11).
             - **Partial / Unverified Limitations:**
               - **`UI-12` (Localization — Partial):** Runtime `ko`/`en` resource switching (`Strings.{ko,en}.resx`, zero missing keys) and live switching of all 9 main navigation items are implemented; interior static labels/descriptions on sub-pages remain in Korean in `v2.0.0` and will be expanded to full English in a follow-up minor release.
               - **`RE-02` (300–500 page large-document real translation):** Not executed due to external free API limits (`SiliconFlowFree`) and duration.
               - **`RE-03` (≥ 60-minute continuous UI soak test):** Not executed as a 60-minute live soak run (UI throttling at ≤ 4 Hz and zero off-UI-thread ViewModel updates are verified via automated tests).
-              - **RC Pre-Release Validation (`MIG-01` final package, `RE-07` clean Windows Sandbox fresh `Setup.exe` install + translation, `RE-08` real GitHub-hosted failure rollback):** Scheduled on the RC pre-release before promoting to final `v2.0.0`.
 
             ### Security & License Notice
             Licensed under **AGPL-3.0** (see `LICENSE` and `THIRD_PARTY_NOTICES.md`). This open-source release is not Authenticode code-signed; Windows SmartScreen may display a warning on first run. Verify file integrity using the official `.sha256` checksum files.
