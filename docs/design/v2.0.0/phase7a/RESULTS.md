@@ -1,8 +1,8 @@
-# Phase 7a 검증 결과 (MIG-01·05·07 Sandbox 통과 / MIG-03 Sandbox 실행 대기)
+# Phase 7a 검증 결과 (전체 완료 — Windows Sandbox MIG-01·03·05·07 포함)
 
 - 작성일: 2026-12-06
 - 대상 브랜치: `develop/v2.0.0` (원격 `main`, 태그, 정식 Release 무변경)
-- 현재 상태: **구현 커밋 및 자체 빌드 격리 검증 완료 · 실제 v1.3.0 Windows Sandbox `MIG-01`·`MIG-05`·`MIG-07` PASS / `MIG-03` Sandbox 실행 대기**
+- 현재 상태: **Phase 7a 전체 구현·자동화 스위트·실제 v1.3.0 Windows Sandbox `MIG-01`·`MIG-03`·`MIG-05`·`MIG-07` 검증 완료 (ALL PASS)**
 
 ---
 
@@ -20,7 +20,8 @@
 | Commit 10 | `76018c9` | Sandbox MIG-01 1차 실패 원인(`v1.3.0` 후행 `\` 이스케이프 버그) 규명 및 `UpdaterProgram.ParseArgsWithV130Compat` 복구 구현, `Updater` 진입/미처리예외/`%TEMP%\pmt-updater-<pid>.log` 폴백 진단 로깅, 살아 있는 부모 PID 대기·타임아웃 안전 중단 테스트, `.wsb`에 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`) 읽기 전용 마운트 반영 |
 | Commit 11 | `55eba8e` | `v1.3.0:src/Desktop.cs:506` 종료 시 `Dispose(NullReferenceException)` 대화상자 안전 자동 닫기(`IDOK`), `Replacing` 직전 2차 프로세스 대기 게이트, SHA-256 동일 루트 파일 덮어쓰기 생략, Sandbox VC++ 2015–2022 x64 런타임 자동 설치 |
 | Commit 12 | `0a0a6e8` | `GlossaryPage.xaml:64` `ListViewItem` `StaticResource` 예외 수정, `--verify-update` 대화형 세션 예외 처리 전환, `PageXamlLoadTests` 및 패키지 설치본 `--probe-pages` 검증, `MIG-01`·`05`·`07` Sandbox PASS 반영 |
-| Commit 13 | (본 커밋) | `MIG-03` 전용 별도 Sandbox 스크립트·`.wsb` 번들(`Run-Mig03-Sandbox.ps1`, `Prepare-Mig03-Sandbox.ps1`, `Mig03-Sandbox.template.wsb`) 작성 및 `RESULTS.md` 상단·요약 수치 현행화 |
+| Commit 13 | `cd9f823` | `MIG-03` 전용 별도 Sandbox 스크립트·`.wsb` 번들(`Run-Mig03-Sandbox.ps1`, `Prepare-Mig03-Sandbox.ps1`, `Mig03-Sandbox.template.wsb`) 작성 및 `RESULTS.md` 상단·요약 수치 현행화 |
+| Commit 14 | (본 커밋) | 별도 Sandbox `MIG-03` 실증 PASS 기록(`State=Failed`/`Phase=PreparingFailed`, 루트 파일 8건 SHA-256 100% 불변, `v1.3.0` UI 자동 재실행) 및 Phase 7a 전체 완료 반영 |
 
 ---
 
@@ -59,7 +60,7 @@
 | `MIG-06` (자체 빌드) | `Replacing` 중단 상태 → `Updater --recover` 및 Launcher 자동 복구 | **PASS** | `UpdaterMigrationTests.MIG_06_SelfBuilt_*`, `LauncherStubTests` |
 | `D-02` / `D-04` | 구 엔진 정리 시 `pdf2zh_files` → `userdata\legacy-results\<ver>\` 이관 / `File.Replace` 원자 교체 | **PASS** | `MaintenanceV2Tests.D02_*`, `UpdateCoordinator.ReplaceFileWithRetry` |
 | **`MIG-01`** | **실제 공개 `v1.3.0`(SHA-256 검증 설치) → v1.3.0 UI 업데이트 → `v2.0.0-migtest.3`** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 19:58`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `activeAppDir=app/2.0.0`, HKCU `DisplayVersion=2.0.0-migtest.3`, `.NET 10.0.15` 설치, PDF·`config.v3.toml` 불변 |
-| **`MIG-03`** | **실제 공개 `v1.3.0` 별도 Sandbox → ZIP 검증·스테이징 통과 후 `.NET` 런타임 다운로드(`builds.dotnet.microsoft.com`)만 차단 → 루트 파일 보존 및 `v1.3.0` UI 자동 재실행** | **대기 중** | 별도 Sandbox 번들 `.devenv\work\mig03-sandbox\Mig03-Sandbox.wsb` (`scripts/Run-Mig03-Sandbox.ps1`, 대상 릴리스 `v2.0.0-migtest.3`) 실행 대기 |
+| **`MIG-03`** | **실제 공개 `v1.3.0` 별도 Sandbox → ZIP 검증·스테이징 통과 후 `.NET` 런타임 다운로드(`builds.dotnet.microsoft.com`)만 차단 → 루트 파일 보존 및 `v1.3.0` UI 자동 재실행** | **PASS** | 별도 Windows Sandbox 실증 완료 (`2026-12-06 20:36`, Auto=PASS / User=PASS, `v2.0.0-migtest.3`): `State=Failed`/`Phase=PreparingFailed`, 설치 루트 파일 8건 SHA-256 100% 불변, `format=2`, HKCU `DisplayVersion=1.3.0`, `dotnet\`·`app\` 미생성, `v1.3.0` UI 자동 재실행, PDF·`config.v3.toml` 불변 |
 | **`MIG-05`** | **실제 v2 UI `[설정] → [업데이트 · 유지보수] → [이전 버전 복구]` → `v1.3.0` 재실행** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=2`, `appVersion=1.3.0`, `FileVersion=1.3.0.0`, HKCU `DisplayVersion=1.3.0`, `dotnet\` 유지, PDF·`config.v3.toml` 불변 |
 | **`MIG-07`** | **복구된 v1.3.0 UI 재업데이트 → `dotnet\` 재사용(재다운로드 0회)** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `dotnet\` 재사용=True, 런타임 재다운로드=0회 |
 
@@ -117,6 +118,19 @@ v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사
      - `src/App/Views/GlossaryPage.xaml`: `BasedOn="{StaticResource {x:Type ListViewItem}}"` 제거 (`<Style TargetType="ListViewItem">`로 기본 테마 스타일 상속).
      - `tests/App.Tests/PageXamlLoadTests.cs`: 용어 0개 상태에서 WPF STA 실제 로드(`GlossaryPage_LoadsWithZeroGlossaries_AndAfterRefresh`) 및 `StaticResource {x:Type` 금지 검증 추가 (구 XAML에서 실패·수정본에서 통과 확인).
      - 패키지 설치본 검증: `dist\PDFMathTranslate-Desktop-v2.0.0-win64.zip`을 격리 폴더에 풀어 `.NET 10.0.15` 런타임 배치 후, 용어 0개(`GLOSSARY_COUNT=0`) 빈 `--userdata`로 `PDFMathTranslate-Desktop.exe --probe-pages` 실행 → `ViewerPage → GlossaryPage → 전체 페이지 → ViewerPage → GlossaryPage` 전환 `STATUS=OK`, `app*.log` Error/Critical 0건 확인.
+
+### 2.7 별도 Windows Sandbox `MIG-03` 실증 통과 (`2026-12-06 20:36`, `v2.0.0-migtest.3`)
+- **검증 환경**: 별도 Windows Sandbox (`.devenv\work\mig03-sandbox\Mig03-Sandbox.wsb`, `scripts/Run-Mig03-Sandbox.ps1`). 공개 `v1.3.0` Setup(SHA-256 `D44F64EF058C...`) + 실제 엔진(`v2.10.2`) 설치 후, Sandbox 내부 `hosts`에서 `builds.dotnet.microsoft.com`만 `127.0.0.1` / `::1`로 차단.
+- **실행 타임라인 (`diag\app-updates.log`)**:
+  - `20:36:19.025`: `v1.3.0` UI에서 `v2.0.0-migtest.3` ZIP 다운로드·SHA-256 검증(`09238141B9CD...`)·스테이징 정상 완료 → 독립 업데이트 실행기 시작 (`PID 7892`, `recoveredTrailingSlash=True`).
+  - `20:36:21.410`: `v1.3.0` 종료 중 알려진 `Dispose(NullReferenceException)` 대화상자 감지(`PID 5400`) → `IDOK` 전송으로 정상 종료.
+  - `20:36:22.511` → `20:36:38.050`: `Preparing` 단계에서 `.NET 10.0.15` 런타임 다운로드(`windowsdesktop-runtime-10.0.15-win-x64.zip`) 3회 시도 후 차단 실패(`Unable to connect to the remote server`).
+  - `20:36:38.055`: 루트 파일을 전혀 수정하지 않은 채 `update-state.json`(`state="Failed"`, `phase="PreparingFailed"`) 기록 후 `PDFMathTranslate-Desktop.exe`(`v1.3.0`) 자동 재실행.
+- **자동·사용자 검증 결과 (`mig03-sandbox-report.md`: Auto=PASS / User=PASS)**:
+  - 업데이트 전 스냅샷한 설치 루트 파일 **8건**(`PDFMathTranslate-Desktop.exe`, `PDFMathTranslate-Updater.exe`, `engine-manifest.json`, `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`, `WebView2-LICENSE.txt`, `desktop-install.json`) **SHA-256 100% 불변** (변경 0건).
+  - `desktop-install.json`: `format=2`, `appVersion="1.3.0"`, `activeTag="v2.10.2"` 유지.
+  - HKCU `DisplayVersion=1.3.0` 유지, `dotnet\` 미생성, `app\` 미생성, `v130-output.dual.pdf` 및 `config.v3.toml` SHA-256 불변.
+  - 실제 `v1.3.0` UI 창 자동 재실행 확인(사용자 확인 PASS).
 
 ---
 
