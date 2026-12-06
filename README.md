@@ -2,167 +2,123 @@
 
 [한국어 문서 (README_ko.md)](README_ko.md)
 
-> **Unofficial Project Notice:** **PDFMathTranslate Desktop** is an **unofficial** Windows desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC). It is not affiliated with, endorsed by, or maintained by the upstream authors. This project does not reimplement or modify the upstream translation engine—it wraps and launches the official engine and WebUI cleanly on Windows.
+> **Unofficial Project Notice:** **PDFMathTranslate Desktop** is an **unofficial** Windows desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC). It is not affiliated with, endorsed by, or maintained by the upstream authors. This project does not modify the upstream translation engine—it invokes the official engine cleanly on Windows with a native desktop UI.
 
 ---
 
 ## Overview
 
-PDFMathTranslate Desktop turns the command-line + browser-based `pdf2zh` WebUI into a standalone Windows desktop application using WinForms and Microsoft Edge WebView2. You can launch it from your Desktop or Start Menu without keeping a console window open, without manually starting or stopping the local server, and without worrying about accidentally closing an active translation.
+**PDFMathTranslate Desktop v2.0.0** provides a native Windows fluent desktop interface (WPF + WPF-UI on an app-local `.NET 10.0.15` runtime) for `pdf2zh-next` and `BabelDOC`. It replaces the embedded Gradio web page with a direct stdio bridge, multi-document translation queue, built-in high-performance PDF viewer, encrypted DPAPI API-key storage, CSV glossary manager, and unified in-app engine/update/maintenance tools—while preserving seamless `v1.3.0 → v2.0.0` in-place upgrades, rollback back to `v1.3.0`, and an opt-in Legacy WebUI mode.
 
-## Key Features
+## Key Features (v2.0.0)
 
-- **Standalone WebView2 Desktop Window:** Runs the official PDFMathTranslate WebUI in a dedicated desktop app window (no extra browser tabs or console windows).
-- **Automatic Backend Management:** Automatically launches `pdf2zh.exe --gui --server-port 7860` hidden in the background and waits until the server is ready.
-- **Safe Process Ownership:** Uses unnamed Windows Job Objects so exiting the app terminates **only** the backend server tree it started. If you already had a separate `pdf2zh` server running on port 7860, the app attaches to it and leaves it running when you exit. Unrelated services on port 7860 are never terminated.
-- **Single-Instance Enforcement:** Launching the shortcut again restores and focuses the existing app window instead of starting duplicates.
-- **Tray Protection During Translation:** Clicking the window's `X` button hides the window to the system tray so ongoing translations and downloads continue safely. Explicit exit (`App -> Exit…` or `Ctrl+Shift+Q`, or tray menu) asks for confirmation with **No** as the default.
-- **Native File Upload & Download:** Preserves WebView2's native file picker and Windows `Downloads` folder handling, plus a quick **Downloads** menu item.
-- **Automatic Logging:** Saves desktop session logs (`desktop-*.log`) and backend stdout/stderr logs (`server-*.log`) for easy troubleshooting.
-- **Engine Version Management & Rollback (v1.1.0):** Independently tracks Desktop App, Installed Engine, Recommended Stable (`v2.10.2 / BabelDOC v0.7.1`), and Latest upstream versions. Checks official GitHub Releases automatically (24h cache) without auto-replacing your engine, verifies SHA-256 and probes new engines on an isolated port before activation, and supports automatic & manual rollback.
-- **Single-File Setup Wizard & Unified Maintenance Manager (v1.3.0):** New users can install with a single `PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe` (8-step GUI wizard, no admin rights required). After installation, manage Updates, Repair, Storage Cleanup, Environment Diagnostics, and Safe Uninstall (3 modes) from inside the app, Windows Settings → Installed Apps, or `PDFMathTranslate-Updater.exe --maintenance`.
-- **Desktop App Self-Update & Rollback (v1.2.0):** Checks `july0718/PDFMathTranslate-Desktop` releases from **Help → Check Desktop App Updates**, downloads and verifies SHA-256, backs up the existing app, safely replaces only app files via standalone `PDFMathTranslate-Updater.exe`, verifies startup via handshake, and automatically rolls back on failure—while preserving your translation engine, translated PDFs, and settings.
-- **Streamlined Installer:** Installs per-user under `%LOCALAPPDATA%` (no administrator rights required), supports choosing Stable / Latest / Specific engine versions or reusing local files, safely migrates existing v1.0.0/v1.1.0 installations, and detects WebView2 Runtime.
+- **Native Windows Desktop UI (WPF + WPF-UI):** Dedicated screens for **Translate**, **Queue**, **History**, **PDF Viewer**, **Glossary**, **Settings**, **Engine**, **Updates & Maintenance**, and opt-in **Legacy WebUI**—with zero console popups (`RE-06`) and keyboard shortcut support (`Ctrl+Enter` to start translation).
+- **Direct Python Stdio Bridge (Zero Open Network Ports by Default):** Drives the official `pdf2zh-next` / `BabelDOC` engine over anonymous stdio pipes inside a `KILL_ON_JOB_CLOSE` Windows Job Object. Avoids default `0.0.0.0:7860` LAN binding and never modifies `%USERPROFILE%\.config\pdf2zh\config.v3.toml`.
+- **Multi-Document Queue, SQLite History & Crash Recovery:** Drag-and-drop multiple PDFs or folders, reorder priorities, pause/cancel/retry jobs, persist job history and glossary references in `userdata\jobs.db`, and recover interrupted jobs cleanly.
+- **Built-in PDF Viewer (PDF.js 6.5.438 + WebView2):** Single-document and side-by-side comparison views with synchronized scrolling, full-text search, zoom presets, instant Source/Mono/Dual switching, strict CSP, and an isolated viewer profile (`userdata\WebView2Viewer`).
+- **24-Provider Dynamic Settings & DPAPI Secret Protection:** Auto-discovers all 24 engine providers (`--mode describe`), encrypts API keys via Windows DPAPI (`userdata\secrets.dat`), redacts secrets (`sk-`, `AIza`, `Bearer`, KV/query/registered keys) and `<USER>` paths in logs, and supports opt-in read-only import from `config.v3.toml`.
+- **Glossary Manager & Advanced Options:** Create, edit, validate, and attach CSV glossaries per job, and configure all supported BabelDOC/pdf2zh-next options (rate limiting, compatibility mode, OCR/layout/formula controls).
+- **Unified Engine, App Update & Maintenance Lifecycle:** Manage engine versions, app updates, storage cleanup, sanitized diagnostics, and safe uninstall inside the app or via the independent `net48` `PDFMathTranslate-Updater.exe`. Cross-process `ActivityRegistry` (`EnsureIdle`) blocks updates/uninstalls while translations or Legacy WebUI are active.
+- **Seamless `v1.3.0 → v2.0.0` Upgrade & Rollback:** Existing `v1.3.0` users can update in-place with automatic SHA-512-verified `.NET 10.0.15` runtime provisioning, automatic rollback on handshake failure, and one-click manual rollback back to `v1.3.0`.
+- **Opt-In Legacy WebUI Mode:** Launch the original Gradio WebUI on demand in a separate window (isolated `WebView2` profile) with explicit network-binding consent and immediate server teardown when closed.
 
 ## Supported OS & System Requirements
 
 - **OS:** Windows 10 (x64) or Windows 11 (x64)
 - **Runtime:**
-  - .NET Framework 4.6.2 or later (built into Windows 10/11)
-  - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (pre-installed on Windows 11 and most updated Windows 10 PCs)
-  - Microsoft Visual C++ Redistributable 2015–2022 (x64) — required by the upstream Python/native engine if not already installed ([official Microsoft download](https://aka.ms/vs/17/release/vc_redist.x64.exe))
-- **Disk Space:** ~1.5 GB free space (for the downloaded `with-assets` engine archive, extraction, fonts, and layout model)
-- **Compatible Upstream Engine:** `PDFMathTranslate-next v2.10.2` with `BabelDOC v0.7.1` (`pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip`)
+  - **.NET 10.0.15 Windows Desktop Runtime:** Provisioned automatically as a private app-local runtime (`<installRoot>\dotnet\`) verified by SHA-512—no global .NET installation or admin rights required.
+  - **.NET Framework 4.8** (built into Windows 10/11 — powers the root launcher stub, Setup wizard, and independent Updater/Maintenance tool).
+  - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (pre-installed on Windows 11 and most updated Windows 10 PCs; used by the built-in PDF viewer and optional Legacy WebUI).
+  - Microsoft Visual C++ Redistributable 2015–2022 (x64) — required by the upstream Python/native engine ([official Microsoft download](https://aka.ms/vs/17/release/vc_redist.x64.exe)).
+- **Disk Space:** ~1.7 GB free space (app + private `.NET 10` runtime + official `with-assets` engine archive, fonts, and layout model).
+- **Compatible Upstream Engine:** `PDFMathTranslate-next v2.10.2` with `BabelDOC v0.7.1` (`pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip`).
 
 ## Download & Installation
 
 ### Option A: Single-File Setup Wizard (Recommended for New Users)
-1. Download **`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`** from the [Releases](../../releases) page (and optionally verify its `.sha256` checksum).
+1. Download **`PDFMathTranslate-Desktop-Setup-v2.0.0-win64.exe`** from the [Releases](../../releases) page (and verify its `.sha256` checksum).
 2. Double-click the Setup EXE and follow the 8-step installation wizard. No administrator privileges are required.
    *(Note: This open-source build is not Authenticode code-signed, so Windows SmartScreen may show a warning on first run.)*
 
-### Option B: Portable ZIP / Scripted Install (Also Used by In-App Self-Update)
-1. Download `PDFMathTranslate-Desktop-v1.3.0-win64.zip` from the [Releases](../../releases) page.
-2. Extract the entire ZIP archive to a temporary folder.
-3. Double-click **`Install.cmd`** (or run `installer\Install.ps1` in PowerShell).
-4. Choose your preferred installation mode (Recommended Stable is default; Latest, Specific tag, local reuse, and local ZIP are also supported). No administrator privileges are required.
-5. Once finished, launch **PDFMathTranslate Desktop** from your Desktop or Start Menu.
+### Option B: In-App Update for Existing `v1.2.0` / `v1.3.0` Users
+1. Open **Help → Check Desktop App Updates** inside your installed `v1.2.0`/`v1.3.0` app.
+2. Confirm the update to `v2.0.0`. Your translation engine, translated PDFs, `WebView2` profile, logs, and `config.v3.toml` are preserved automatically, and a `v1.3.0` rollback backup is retained.
 
-### Automatic Download Mode (Recommended for New Users)
+### Option C: Portable ZIP / Scripted Install
+1. Download **`PDFMathTranslate-Desktop-v2.0.0-win64.zip`** from [Releases](../../releases) and extract all files to a temporary folder.
+2. Double-click **`Install.cmd`** (or run `.\Install.ps1 -AutoDownload -NonInteractive`).
 
-If you do not already have the upstream `pdf2zh` release on your PC:
-- `Install.cmd` will ask whether to automatically download the official `pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip` (~579 MB) from the official [PDFMathTranslate-next GitHub Release](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/tag/v2.10.2).
-- Press Enter (or `D`) to download automatically. The installer shows progress, retries on transient network errors, verifies the official **SHA-256** checksum, extracts safely, installs to `%LOCALAPPDATA%\PDFMathTranslate-Desktop`, and cleans up temporary download files.
-- For unattended PowerShell installation:
-  ```powershell
-  .\Install.ps1 -AutoDownload -NonInteractive
-  ```
+For detailed installer and CLI options, see [docs/INSTALL.md](docs/INSTALL.md).
 
-### Reusing an Existing Upstream Distribution
+## Translation Services & `SiliconFlowFree`
 
-If you already downloaded `pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64` (extracted folder or `.zip`):
-- The installer automatically checks:
-  1. The same folder as `Install.ps1`
-  2. `%USERPROFILE%\Desktop\pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64\pdf2zh\pdf2zh.exe`
-  3. `%USERPROFILE%\Downloads\pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64` (folder or `.zip`)
-- If found, it reuses your local copy without re-downloading.
-- You can also specify a custom path explicitly:
-  ```powershell
-  .\Install.ps1 -SourcePath "C:\path\to\pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip"
-  ```
-  or select `B` in the interactive prompt to pick `pdf2zh.exe` or the `.zip` file via File Explorer.
-
-For detailed installer options, see [docs/INSTALL.md](docs/INSTALL.md).
-
-## Translation Engine & SiliconFlowFree Usage
-
-### Configuring Translation Services
-- Open **PDFMathTranslate Desktop** and choose your preferred translation service in the WebUI **Service** dropdown (e.g., `SiliconFlowFree`, `OpenAI`, `DeepL`, `Google`, `Ollama`, etc.).
-- Settings and API keys configured in the WebUI are managed by `pdf2zh-next` in your standard user configuration file (`%USERPROFILE%\.config\pdf2zh\config.v3.toml`) and are preserved across app restarts.
-
-### Using `SiliconFlowFree`
-- Select **`SiliconFlowFree`** as the translation service in the WebUI, choose source language (e.g., `English`) and target language (e.g., `Korean`), upload a PDF file, and click **Translate**.
-- No separate API key setup is required for `SiliconFlowFree`.
+- **Default Quick Start:** `SiliconFlowFree` is pre-configured as the default profile—select source/target languages (e.g., `English` → `Korean`), drop a PDF file, and click **Start Translation** (or press `Ctrl+Enter`). No API key is required.
+- **Additional Providers (24 Services):** Add profiles for `OpenAI`, `DeepL`, `Gemini`, `DeepSeek`, `Ollama`, `OpenAICompatible`, etc. under **Settings → Translation Services**. Keys are encrypted locally with Windows DPAPI (`userdata\secrets.dat`).
+- **Importing Legacy Settings:** Under **Settings → Import Legacy Settings**, you can preview and selectively import non-secret fields and checked API keys from `%USERPROFILE%\.config\pdf2zh\config.v3.toml` without modifying the original file.
 
 > **Important Notice on External Translation Services:**
-> - When using cloud-based translation services (including `SiliconFlowFree`, OpenAI, DeepL, etc.), extracted text from your PDF is sent to the selected external service over the internet. Do not upload confidential or restricted documents to third-party cloud translators unless permitted by your organization's policy.
-> - Free services such as `SiliconFlowFree` are operated by third parties and may enforce rate limits, concurrency caps, or experience temporary downtime. **Unlimited free usage or guaranteed completion of very large PDFs is not guaranteed.**
+> - Cloud services (`SiliconFlowFree`, OpenAI, DeepL, Gemini, etc.) send extracted PDF text over the internet. Use a local engine (e.g., Ollama) for confidential documents.
+> - Free services such as `SiliconFlowFree` are third-party operated and subject to rate limits or downtime; unlimited usage or completion of very large PDFs is not guaranteed.
 
 ### Mono PDF vs. Dual (Bilingual) PDF Output
+- **Mono PDF (`*.mono.pdf`):** Replaces original text with translated text while preserving layout, figures, and mathematical formulas.
+- **Dual PDF (`*.dual.pdf`):** Places original and translated pages side-by-side or interleaved for cross-checking formulas and terminology.
 
-When translating a PDF (for example, English -> Korean), PDFMathTranslate produces two output files:
-- **Mono PDF (`*.mono.pdf`) — Korean-Only PDF:** Replaces the original text with the translated Korean text while preserving the document layout, figures, and mathematical formulas. Ideal for clean reading.
-- **Dual PDF (`*.dual.pdf`) — English-Korean Bilingual PDF:** Places original English pages and translated Korean pages side-by-side or interleaved so you can cross-check formulas, terminology, and original phrasing directly.
-
-Both outputs can be downloaded directly from the WebUI to your Windows `Downloads` folder (accessible via **App -> Downloads** in the menu bar).
-
-## User Configuration & Log Paths
+## User Configuration & Data Paths
 
 | Item | Default Path |
 |---|---|
 | Application & Runtime Install Dir | `%LOCALAPPDATA%\PDFMathTranslate-Desktop` |
-| Desktop & Backend Logs | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\logs\` |
-| WebView2 Browser Profile | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\WebView2\` |
-| Upstream `pdf2zh` User Config | `%USERPROFILE%\.config\pdf2zh\config.v3.toml` |
-| Translation Cache | Managed by `pdf2zh` under `%USERPROFILE%\.cache\babeldoc` / `%USERPROFILE%\.config\pdf2zh` |
-
-You can also open the logs folder directly from the app menu: **App -> Open Log Folder (`로그 폴더 열기`)**.
+| v2 App Binaries & PDF.js Viewer | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\app\2.0.0\` |
+| Private App-Local `.NET 10` Runtime | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\dotnet\` |
+| Versioned Translation Engines | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\runtime\versions\<tag>\pdf2zh\` |
+| v2 User Data (`settings.json`, `secrets.dat`, `jobs.db`, `glossaries\`, `logs\`, `WebView2Viewer\`) | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\userdata\` |
+| Lifecycle / Updater Logs | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\logs\` |
+| Legacy WebUI Profile (opt-in only) | `%LOCALAPPDATA%\PDFMathTranslate-Desktop\WebView2\` |
+| Upstream `pdf2zh` Legacy Config (read-only in v2) | `%USERPROFILE%\.config\pdf2zh\config.v3.toml` |
 
 ## Updating, Maintenance & Uninstalling
 
-- **Unified Maintenance Manager (v1.3.0+):** Open **File → Installation & Maintenance Manager** (or Windows Settings → Installed Apps → **PDFMathTranslate Desktop (Unofficial)**) to manage updates, repair damaged files, inspect diagnostics, free disk space, or uninstall safely. See [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
-- **Existing v1.2.0 Users:** Update directly inside the app via **Help → Check Desktop App Updates** (or run `Setup.exe` / `Install.ps1 -Upgrade`).
-- **Existing v1.0.0 / v1.1.0 Users:** Exit the app, then run `Setup.exe` or `Install.cmd` (`-Upgrade`) once; your engine, translated PDFs, logs, WebView2 profile, and `config.v3.toml` are preserved automatically.
+- **Updates & Rollback:** Open **Updates & Maintenance (`업데이트·유지보수`)** inside the app, or see [docs/APP_UPDATES.md](docs/APP_UPDATES.md) and [docs/ENGINE_UPDATES.md](docs/ENGINE_UPDATES.md).
+- **Repair, Storage, Diagnostics & Safe Uninstall (3 Modes):** Use **Updates & Maintenance → Maintenance · Storage · Diagnostics**, Windows Settings → **Installed Apps**, or run `PDFMathTranslate-Updater.exe --maintenance`. See [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 
-## Uninstalling
+## Verification Status & Known Limitations (v2.0.0)
 
-1. Fully exit **PDFMathTranslate Desktop** (**App -> Exit…**).
-2. Delete the installation folder:
-   `%LOCALAPPDATA%\PDFMathTranslate-Desktop`
-3. Delete the shortcuts from your Desktop (`PDFMathTranslate Desktop.lnk`) and Start Menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\PDFMathTranslate Desktop.lnk`).
-4. *(Optional)* If you also want to remove saved `pdf2zh` preferences and caches, delete `%USERPROFILE%\.config\pdf2zh` and `%USERPROFILE%\.cache\babeldoc`.
-
-## Troubleshooting
-
-- **"Microsoft Edge WebView2 Runtime is required"**: Install the official [Evergreen WebView2 Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703), then click **App -> Reconnect (`다시 연결`)**.
-- **Server fails to start (`pdf2zh.exe` exits immediately)**:
-  - Check the latest `server-*.log` in **App -> Open Log Folder**.
-  - Install Microsoft Visual C++ Redistributable x64 ([vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)).
-- **Port 7860 is occupied by another program**: Close the other application using TCP port `7860`, then click **App -> Reconnect (`다시 연결`)**.
-- **Download fails during installation**: Check your network/proxy settings or manually download `pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64.zip` from the [official upstream release](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next/releases/tag/v2.10.2) and pass it with `Install.ps1 -SourcePath`.
-- **First startup is slow**: The first launch of `pdf2zh` unpacks offline assets and initializes the layout model, which can take 30–120 seconds. Subsequent launches are much faster.
-
-## Verification Status & Known Limitations
-
-- **Verified (Real & Automated):**
-  - Windows x64 build (`PDFMathTranslate-Desktop.exe` + `PDFMathTranslate-Updater.exe`), version consistency check, and release packaging.
-  - Full automated test suites: `Run-BackendTests.ps1`, `Run-EngineManagerTests.ps1` (19/19), `Run-AppUpdateTests.ps1` (SemVer, Draft/Pre-release & Source code exclusion, `.sha256` resolution, rate-limit/offline, cancellation, SHA-256 & ZIP traversal rejection, concurrency lock, mock `v1.2.0 → v1.2.1` self-update + handshake + updater self-replacement, automatic rollback on broken `v1.2.2`, manual rollback, interrupted-update crash recovery), and `Test-Installer.ps1` (`v1.0.0 → v1.2.0` & `v1.1.0 → v1.2.0` migration).
-- **Unverified in v1.2.0:**
-  - End-to-end installation on a completely fresh (clean) Windows 10/11 PC or VM without pre-installed WebView2 Runtime or VC++ Redistributable.
-  - Live end-to-end self-update against a future public GitHub Release newer than `v1.2.0` (verified against a local mock GitHub Release API and mock `v1.2.1` package).
-  - Live upgrade against a future upstream `PDFMathTranslate-next` release newer than `v2.10.2`.
+- **Verified:**
+  - Full Windows x64 build (0 warnings / 0 errors), version consistency, `MIG-02` package rules (`23.47 MB` uncompressed / `100 MB` limit), and CI smoke tests.
+  - Automated suites: `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06` + `HkcuGuard`), and zero-console verification (`RE-06`).
+  - Profile-isolated real-engine bridge tests (`IT-BR-02`–`09`, `RE-01`, `RE-04` invalid key, `RE-05` userdata preservation across update/rollback) with host `config.v3.toml` SHA-256 unchanged.
+  - Performance measurements: 1,000-page PDF first render `206 ms` (`PT-01`), page jump `184.4 ms` (`PT-02`), compare-mode WebView2 memory `479.9 MB` private (`PT-03`), cold start avg `2,264.7 ms` / max `2,789 ms` (`PT-04`).
+  - Isolated packaged UI verification (`UI-10`, `MIG-05` rollback to `v1.3.0` + live `LEG-07` legacy translation) and Windows Sandbox migration tests (`MIG-01/03/05/07`).
+- **Partial / Unverified Limitations:**
+  - **`UI-12` (Localization — Partial):** Runtime `ko`/`en` resource switching (`Strings.{ko,en}.resx`, zero missing keys) updates all 9 main navigation items live; interior static labels/descriptions on sub-pages remain in Korean in `v2.0.0` and will expand to full English in a follow-up minor release.
+  - **`RE-02` (300–500 page large-document real translation):** Not executed due to free external API limits and runtime duration.
+  - **`RE-03` (≥ 60-minute continuous UI soak test):** Not executed as a 60-minute live soak run.
+  - **RC Pre-Release Final Checks (`MIG-01` final package, `RE-07` clean Windows Sandbox fresh `Setup.exe` install + translation, `RE-08` real GitHub-hosted failure rollback):** Executed during RC validation prior to final `v2.0.0` release.
 
 ## Building from Source
 
-Requirements: Windows x64 with .NET Framework 4.x (`csc.exe` included with Windows) and PowerShell 5.1+ or PowerShell 7+.
+Requirements: Windows x64, `.NET 10 SDK` (see `global.json`), `.NET Framework 4.8` targeting pack, PowerShell 5.1+ or PowerShell 7+, and Python 3.13 (for bridge unit tests).
 
 ```powershell
-# 1. Build PDFMathTranslate-Desktop.exe (automatically downloads Microsoft.Web.WebView2 NuGet package)
+# 1. Build all projects (net48 tools + net10 WPF app + PDF.js restore)
 .\scripts\Build.ps1
 
-# 2. Run automated backend & installer tests (isolated from your real installation)
-.\tests\Run-BackendTests.ps1
-.\tests\Test-Installer.ps1
+# 2. Run automated .NET, Python bridge, and legacy test suites
+dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"
+python -I -X utf8 -B -m unittest discover -s tests/Bridge.Tests -v
+.\tests\legacy\Run-AppUpdateTests.ps1
 
-# 3. Create the release ZIP and SHA-256 checksum in dist\
+# 3. Create verified release ZIP, Setup.exe, and SHA-256 checksums in dist\
 .\scripts\Package.ps1
 ```
 
 ## License & Upstream Credits
 
 - **PDFMathTranslate Desktop** is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See [LICENSE](LICENSE).
-- Third-party components and licenses are detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- All bundled and downloaded third-party components and licenses are detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Upstream Projects:**
   - [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) (AGPL-3.0)
   - [BabelDOC](https://github.com/funstory-ai/BabelDOC) (AGPL-3.0)
-  - [Microsoft Edge WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD-3-Clause)
+  - [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0)
+  - [WPF UI](https://github.com/lepoco/wpfui) (MIT) & [Microsoft Edge WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD-3-Clause)
