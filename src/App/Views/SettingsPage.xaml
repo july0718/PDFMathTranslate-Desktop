@@ -66,7 +66,7 @@
             <TabItem Header="번역 서비스">
                 <Grid Margin="12">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="270" />
+                        <ColumnDefinition Width="250" />
                         <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
@@ -95,8 +95,8 @@
                                                        Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
                                                        CommandParameter="{Binding}" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
-                                                <TextBlock Text="{Binding EngineType}" FontSize="11" Opacity="0.7" />
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding EngineType}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
@@ -108,10 +108,10 @@
                     <!-- Dynamic schema form -->
                     <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="{Binding ProviderFormHeading}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <ui:Button DockPanel.Dock="Right" Content="서비스 목록 새로고침" Appearance="Secondary" Command="{Binding LoadProviderCatalogCommand}" />
-                            </DockPanel>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <TextBlock Text="{Binding ProviderFormHeading}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,4" />
+                                <ui:Button Content="서비스 목록 새로고침" Margin="0,0,0,4" Appearance="Secondary" Command="{Binding LoadProviderCatalogCommand}" />
+                            </WrapPanel>
 
                             <TextBlock Text="서비스 종류 (24종)" FontSize="13" Margin="0,0,0,4" />
                             <ComboBox Margin="0,0,0,8"

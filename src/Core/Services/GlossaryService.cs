@@ -11,7 +11,10 @@ public sealed record GlossaryFileRecord(
     bool Exists,
     int EntryCount,
     Guid Id = default,
-    bool EnabledByDefault = false);
+    bool EnabledByDefault = false)
+{
+    public string LocationLabel => IsManagedInUserData ? "앱 관리" : "외부 파일";
+}
 
 /// <summary>
 /// Manages both app-managed CSV glossaries under userdata\glossaries\ and user-referenced

@@ -118,8 +118,8 @@
                         Title="뷰어 오류"
                         Message="{Binding ErrorMessage}" />
             <DockPanel Margin="4,2,4,0">
-                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Opacity="0.8" />
-                <TextBlock DockPanel.Dock="Right" Text="{Binding SyncScrollNote}" FontSize="12" Foreground="DarkOrange" />
+                <TextBlock DockPanel.Dock="Right" Text="{Binding SyncScrollNote}" FontSize="12" Foreground="DarkOrange" Margin="8,0,0,0" />
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </StackPanel>
 

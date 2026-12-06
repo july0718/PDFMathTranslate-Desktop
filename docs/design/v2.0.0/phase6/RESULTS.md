@@ -14,7 +14,8 @@
 | 3 | `e43c9f4` | `[v2 Phase 6] implement SettingsPage, SettingsViewModel, dynamic 24-provider form, bridge import-config UI, and ko/en LocalizationService` |
 | 4 | `076fbbc` | `[v2 Phase 6] add UI-03/UI-12 tests and record Phase 6 verification results (25 A-items checklist)` |
 | 5 | `c9bf8a3` | `[v2 Phase 6] fix UI-thread crash, add global exception handlers, unify profiles/glossaries, fix secret masking, per-secret import, and consistent redaction` |
-| 6 | *(본 커밋)* | `[v2 Phase 6] restrict import-config to selected service schema, enforce bridge field allowlist, collapse error details, preserve default profile, recycle-bin glossary delete, and stabilize UI_03` |
+| 6 | `16f6052` | `[v2 Phase 6] restrict import-config to selected service schema, enforce bridge field allowlist, collapse error details, preserve default profile, recycle-bin glossary delete, and stabilize UI_03` |
+| 7 | *(본 커밋)* | `[v2 Phase 6] pass valued CLI args as --key=value, fix glossary delete/list layout, and make all 6 pages responsive at default/minimum window sizes` |
 
 ## 2. `06_FEATURE_MAPPING.md` A 항목 25개 완료 체크리스트 (100% 반영)
 
@@ -64,8 +65,19 @@
   - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): **43 / 43** (`ProviderCatalogService` 캐시·엔진 태그 무효화·DPAPI 저장·평문 미노출, `GlossaryService`, `SqliteJobStore.job_glossaries` 최초 1회 기록 및 파일 누락 사전 검사, `LogRedactor` 및 `SqliteJobStore.error_detail`의 `C:\Users\<name>`·부분 `sk-` 마스킹 포함)
   - `PDFMathTranslate.App.Tests` (`net10.0-windows`): **18 / 18** (`UI-03` 저장/재선택/재시작 후 마스킹 유지, 기본 프로필 유지·사용자 선택 보존, 단일 UI 스레드 `SynchronizationContext` 결정적 실행 및 비-UI 스레드 갱신 금지, 용어집 등록→번역 화면 체크→`job_glossaries` 기록→휴지통 삭제 위임, `%ENVVAR%` 확장·정규화·재가져오기 중복 방지·개별 비밀 키 선택, `ErrorMessageLocalizer` 요약/상세 분리, 전역 예외 마스킹 포맷, `UI-12` `ko`/`en` 전환 및 `Strings.{ko,en}.resx` 누락 키 0 자동 검사 포함)
 - `UI_03` 연속 반복 검증: **20 / 20 PASS**
-- Python 브리지 단위 테스트 (`tests/Bridge.Tests`): **11 / 11 PASS** (다중 서비스+`gui_settings` fixture TOML 필터링·정규화, `INVALID_PROVIDER_FIELD` 미지/교차 서비스 필드 거부, `redact.py` 부분 `sk-` 및 Windows 홈 경로 마스킹 포함)
+- Python 브리지 단위 테스트 (`tests/Bridge.Tests`): **12 / 12 PASS** (다중 서비스+`gui_settings` fixture TOML 필터링·정규화, `INVALID_PROVIDER_FIELD` 미지/교차 서비스 필드 거부, `--key=value` 단일 토큰으로 `"-"` 시작 값 옵션 주입 방지, `redact.py` 부분 `sk-` 및 Windows 홈 경로 마스킹 포함)
 - `src/App/**/*.cs` `ConfigureAwait` 감사: **0건**
+
+### 3.5 기본(`1200×760`)·최소(`900×600`) 창 크기 전 화면 레이아웃 잘림 점검
+
+| 화면 | 점검 결과 및 보강 내용 | 상태 |
+|---|---|---|
+| 문서 번역 (`TranslatePage`) | 진행 카드 하단 버튼·`번역 결과` 헤더 버튼·`출력 형식`(Mono/Dual) 체크박스를 `WrapPanel`로 전환해 최소 창 폭(`900px`, 좌측 `~304px`/우측 `320px`)에서도 잘림 없음 | **PASS** |
+| 작업 대기열 (`QueuePage`) | 상단 버튼과 카드 내 `[맨 위로]/[취소]/[다시 번역]/[로그]` 버튼 줄을 `WrapPanel`로 전환하고 파일명에 `TextWrapping="Wrap"` 적용 | **PASS** |
+| 번역 기록 (`HistoryPage`) | 상단 검색/새로고침 줄과 카드 내 `[뷰어에서 열기]/[폴더 열기]/[기록 삭제]` 버튼 줄을 `WrapPanel`로 전환해 긴 파일명·최소 폭에서도 잘림 없음 | **PASS** |
+| PDF 뷰어 (`ViewerPage`) | 상단 툴바는 기존 `WrapPanel` 유지, 상태 표시줄 우측 `SyncScrollNote` 우선 도킹 + `StatusMessage` `CharacterEllipsis` 적용 | **PASS** |
+| 용어집 (`GlossaryPage`) | `[선택한 용어집 제거]`를 좌측 `등록된 용어집` 목록 하단으로 이동(선택 없음 시 비활성), 좌측 목록은 이름 + `N개 항목 · 앱 관리/외부 파일`(전체 경로는 `ToolTip`), 우측 편집 툴바는 `WrapPanel` 적용 | **PASS** |
+| 설정 (`SettingsPage`) | `번역 서비스` 좌측 폭 `250px` 조정, `ProviderFormHeading` + `[서비스 목록 새로고침]`에 `WrapPanel` 적용, 프로필 목록 `CharacterEllipsis` 적용(나머지 3개 탭은 세로 `StackPanel`+`ScrollViewer`로 잘림 없음) | **PASS** |
 
 ### 3.3 실엔진 통합 테스트 (`Category=RealEngine`, `.devenv\runtime\versions\v2.10.2\pdf2zh` + `.devenv\home`)
 - `IT_BR_06_InvalidOpenAiKey_MapsToAuthFailed_AndRedactsKey` (명백한 가짜 키 사용): **PASS** (6s)

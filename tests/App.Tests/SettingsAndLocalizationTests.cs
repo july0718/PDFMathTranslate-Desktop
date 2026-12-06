@@ -332,6 +332,7 @@ public sealed class SettingsAndLocalizationTests
 
                 Assert.False(glVm.HasError);
                 Assert.Single(glVm.Glossaries);
+                Assert.Equal("앱 관리", glVm.Glossaries[0].LocationLabel);
                 Assert.True(glVm.HasSelectedGlossary);
                 Assert.True(glVm.DeleteSelectedGlossaryCommand.CanExecute(null));
                 Assert.Single(settingsService.Current.Glossaries);

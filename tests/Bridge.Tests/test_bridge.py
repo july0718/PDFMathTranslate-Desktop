@@ -141,6 +141,8 @@ def build_args_parser():
     p.add_argument("--openai", action="store_true", default=MagicDefault)
     p.add_argument("--openai-api-key", default=MagicDefault)
     p.add_argument("--openai-model", default=MagicDefault)
+    p.add_argument("--clitranslator", action="store_true", default=MagicDefault)
+    p.add_argument("--clitranslator-command", default=MagicDefault)
     p.add_argument("--lang-in", default=MagicDefault)
     p.add_argument("--lang-out", default=MagicDefault)
     p.add_argument("--output", default=MagicDefault)
@@ -532,6 +534,36 @@ class BridgeProtocolTests(unittest.TestCase):
             err2 = next(f for f in frames2 if f["type"] == "error")
             self.assertEqual(err2["code"], "INVALID_PROVIDER_FIELD")
             self.assertFalse(err2["retryable"])
+
+    def test_build_settings_single_token_equals_prevents_dash_value_option_injection(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = _create_fake_engine(os.path.join(td, "eng"))
+            sp = os.path.join(eng, "site-packages")
+            bridge_dir = os.path.join(REPO_ROOT, "backend", "pmt_bridge")
+            sys.path.insert(0, sp)
+            sys.path.insert(0, bridge_dir)
+            try:
+                from adapters.pdf2zh_next_2_10 import Pdf2zhNext210Adapter
+                adapter = Pdf2zhNext210Adapter()
+                settings = adapter.build_settings({
+                    "provider": {
+                        "engineType": "OpenAI",
+                        "fields": {"openai_model": "--clitranslator-command=x"},
+                    },
+                    "secrets": {"openai_api_key": "--ignore-cache"},
+                    "options": {"langIn": "en", "langOut": "ko"},
+                    "outputDir": td,
+                })
+                self.assertEqual(settings.nested.get("openai_model"), "--clitranslator-command=x")
+                self.assertEqual(settings.nested.get("openai_api_key"), "--ignore-cache")
+                self.assertNotIn("clitranslator_command", settings.nested)
+                self.assertNotIn("ignore_cache", settings.nested)
+            finally:
+                sys.path.remove(bridge_dir)
+                sys.path.remove(sp)
+                for mod in list(sys.modules.keys()):
+                    if mod == "pdf2zh_next" or mod.startswith("pdf2zh_next."):
+                        del sys.modules[mod]
 
 
 if __name__ == "__main__":

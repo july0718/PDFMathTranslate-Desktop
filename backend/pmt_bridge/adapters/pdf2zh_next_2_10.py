@@ -211,8 +211,8 @@ class Pdf2zhNext210Adapter:
         argv: List[str] = ["--" + provider_entry["cliFlag"]]
 
         # Strictly validate every provider field & secret against this provider's describe schema allowlist.
-        # Prevents unrecognized CLI args and ensures external-command fields (e.g. clitranslator_command)
-        # can NEVER be passed unless that provider is explicitly selected.
+        # Pass every valued option as a single "--key=value" token so values starting with "-"
+        # (e.g. a model name like "--clitranslator-command=x") are never misparsed by argparse as flags.
         for key, value in list((provider.get("fields") or {}).items()) + list((start.get("secrets") or {}).items()):
             key_str = str(key)
             if key_str.startswith("term__"):
@@ -228,7 +228,7 @@ class Pdf2zhNext210Adapter:
                 if value:
                     argv.append(cli_key)
             else:
-                argv += [cli_key, str(value)]
+                argv.append(f"{cli_key}={value}")
 
         term_provider = start.get("termProvider")
         if isinstance(term_provider, dict) and term_provider.get("engineType"):
@@ -251,7 +251,7 @@ class Pdf2zhNext210Adapter:
                     if value:
                         argv.append(cli_key)
                 else:
-                    argv += [cli_key, str(value)]
+                    argv.append(f"{cli_key}={value}")
             for key, value in (start.get("secrets") or {}).items():
                 if value is None or not str(key).startswith("term__"):
                     continue
@@ -260,20 +260,20 @@ class Pdf2zhNext210Adapter:
                     raise InvalidProviderFieldError(
                         f"Term secret field '{raw_field}' is not valid for provider '{term_entry['engineType']}'."
                     )
-                argv += ["--term-" + raw_field.replace("_", "-"), str(value)]
+                argv.append(f"--term-{raw_field.replace('_', '-')}={value}")
             if term_provider.get("qpsOverride") is not None:
-                argv += ["--term-qps", str(term_provider["qpsOverride"])]
+                argv.append(f"--term-qps={term_provider['qpsOverride']}")
             if term_provider.get("poolMaxWorkersOverride") is not None:
-                argv += ["--term-pool-max-workers", str(term_provider["poolMaxWorkersOverride"])]
+                argv.append(f"--term-pool-max-workers={term_provider['poolMaxWorkersOverride']}")
 
-        argv += ["--lang-in", str(opts.get("langIn") or "en")]
-        argv += ["--lang-out", str(opts.get("langOut") or "ko")]
-        argv += ["--output", str(start["outputDir"])]
+        argv.append(f"--lang-in={opts.get('langIn') or 'en'}")
+        argv.append(f"--lang-out={opts.get('langOut') or 'ko'}")
+        argv.append(f"--output={start['outputDir']}")
 
         def add_val(opt_key: str, cli_flag: str) -> None:
             v = opts.get(opt_key)
             if v is not None and v != "":
-                argv.extend([cli_flag, str(v)])
+                argv.append(f"{cli_flag}={v}")
 
         def add_flag(opt_key: str, cli_flag: str, invert: bool = False) -> None:
             v = opts.get(opt_key)
@@ -294,7 +294,7 @@ class Pdf2zhNext210Adapter:
         add_val("customSystemPrompt", "--custom-system-prompt")
         glossaries = opts.get("glossaryPaths")
         if isinstance(glossaries, list) and glossaries:
-            argv += ["--glossaries", ",".join(str(p) for p in glossaries)]
+            argv.append("--glossaries=" + ",".join(str(p) for p in glossaries))
         add_flag("autoExtractGlossary", "--no-auto-extract-glossary", invert=True)
         add_flag("saveAutoExtractedGlossary", "--save-auto-extracted-glossary")
         add_val("minTextLength", "--min-text-length")
@@ -329,7 +329,7 @@ class Pdf2zhNext210Adapter:
                     if v:
                         argv.append(flag)
                 else:
-                    argv += [flag, str(v)]
+                    argv.append(f"{flag}={v}")
 
         parser, _ = build_args_parser()
         try:

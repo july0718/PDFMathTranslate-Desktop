@@ -14,18 +14,17 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="작업 대기열" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <ui:Button Content="{Binding PauseToggleLabel}"
-                           Margin="0,0,8,0"
-                           Appearance="Secondary"
-                           Command="{Binding TogglePauseCommand}" />
-                <ui:Button Content="완료 항목 지우기"
-                           Appearance="Secondary"
-                           Command="{Binding ClearCompletedCommand}" />
-            </StackPanel>
-        </DockPanel>
+        <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+            <TextBlock Text="작업 대기열" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,4" />
+            <ui:Button Content="{Binding PauseToggleLabel}"
+                       Margin="0,0,8,4"
+                       Appearance="Secondary"
+                       Command="{Binding TogglePauseCommand}" />
+            <ui:Button Content="완료 항목 지우기"
+                       Margin="0,0,0,4"
+                       Appearance="Secondary"
+                       Command="{Binding ClearCompletedCommand}" />
+        </WrapPanel>
 
         <ui:InfoBar Grid.Row="1"
                     Margin="0,0,0,10"
@@ -43,36 +42,37 @@
                             BorderThickness="1"
                             BorderBrush="{DynamicResource ControlElevationBorderBrush}">
                         <StackPanel>
-                            <DockPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding FileName}" FontSize="15" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding StateDisplay, StringFormat=  [{0}]}" FontSize="13" Opacity="0.85" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding ProviderDisplayName, StringFormat=  · {0}}" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <StackPanel>
+                                <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap">
+                                    <Run Text="{Binding FileName}" />
+                                    <Run Text="{Binding StateDisplay, StringFormat=  [{0}]}" FontSize="13" FontWeight="Normal" />
+                                    <Run Text="{Binding ProviderDisplayName, StringFormat=  · {0}}" FontSize="12" FontWeight="Normal" />
+                                </TextBlock>
+                                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
                                     <ui:Button Content="맨 위로"
-                                               Margin="0,0,6,0"
+                                               Margin="0,0,6,4"
                                                Visibility="{Binding CanMoveToTop, Converter={StaticResource BoolToVis}}"
                                                Command="{Binding DataContext.MoveToTopCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
                                                CommandParameter="{Binding}" />
                                     <ui:Button Content="취소"
-                                               Margin="0,0,6,0"
+                                               Margin="0,0,6,4"
                                                Appearance="Danger"
                                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
                                                Command="{Binding DataContext.CancelJobCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
                                                CommandParameter="{Binding}" />
                                     <ui:Button Content="다시 번역(처음부터)"
-                                               Margin="0,0,6,0"
+                                               Margin="0,0,6,4"
                                                Appearance="Primary"
                                                Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
                                                Command="{Binding DataContext.RetryJobCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
                                                CommandParameter="{Binding}" />
                                     <ui:Button Content="로그"
+                                               Margin="0,0,0,4"
                                                Appearance="Secondary"
                                                Click="OnOpenJobLogClick"
                                                Tag="{Binding JobLogPath}" />
-                                </StackPanel>
-                            </DockPanel>
+                                </WrapPanel>
+                            </StackPanel>
 
                             <ProgressBar Margin="0,8,0,0" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressOverall}" />
 
