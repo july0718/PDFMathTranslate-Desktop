@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using PDFMathTranslate.Core.Domain;
 
 namespace PDFMathTranslate.Core.Services;
 
@@ -8,98 +9,187 @@ public sealed record GlossaryFileRecord(
     string FilePath,
     bool IsManagedInUserData,
     bool Exists,
-    int EntryCount);
+    int EntryCount,
+    Guid Id = default,
+    bool EnabledByDefault = false);
 
 /// <summary>
 /// Manages both app-managed CSV glossaries under userdata\glossaries\ and user-referenced
-/// external glossary paths (09_DATA_AND_SETTINGS.md §5).
+/// external glossary paths, keeping the managed list synchronized in settings.json glossaries[]
+/// (09_DATA_AND_SETTINGS.md §1–§2).
 /// </summary>
 public sealed class GlossaryService
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private readonly string _glossariesDir;
     private readonly string _indexPath;
+    private readonly SettingsService? _settingsService;
 
     public string GlossariesDirectory => _glossariesDir;
 
-    public GlossaryService(string userDataRoot)
+    public GlossaryService(string userDataRoot, SettingsService? settingsService = null)
     {
         _glossariesDir = Path.Combine(Path.GetFullPath(userDataRoot), "glossaries");
         _indexPath = Path.Combine(_glossariesDir, "external-index.json");
+        _settingsService = settingsService;
     }
 
     public IReadOnlyList<GlossaryFileRecord> ListGlossaries()
     {
         var results = new List<GlossaryFileRecord>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var settingsByPath = new Dictionary<string, GlossaryInfo>(StringComparer.OrdinalIgnoreCase);
+
+        if (_settingsService is not null)
+        {
+            foreach (GlossaryInfo info in _settingsService.Current.Glossaries)
+            {
+                if (string.IsNullOrWhiteSpace(info.Path)) continue;
+                string full = NormalizePathSafe(info.Path);
+                settingsByPath[full] = info;
+                if (!seenPaths.Add(full)) continue;
+                bool exists = File.Exists(full);
+                int count = exists ? GlossaryCsvValidator.ValidateFile(full).Entries.Count : 0;
+                bool isManaged = IsPathInManagedDir(full);
+                results.Add(new GlossaryFileRecord(
+                    string.IsNullOrWhiteSpace(info.Name) ? Path.GetFileNameWithoutExtension(full) : info.Name,
+                    full,
+                    IsManagedInUserData: isManaged,
+                    Exists: exists,
+                    EntryCount: count,
+                    Id: info.Id,
+                    EnabledByDefault: info.EnabledByDefault));
+            }
+        }
 
         if (Directory.Exists(_glossariesDir))
         {
             foreach (string file in Directory.EnumerateFiles(_glossariesDir, "*.csv").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             {
-                string full = Path.GetFullPath(file);
+                string full = NormalizePathSafe(file);
                 if (!seenPaths.Add(full)) continue;
                 GlossaryValidationResult res = GlossaryCsvValidator.ValidateFile(full);
+                settingsByPath.TryGetValue(full, out GlossaryInfo? existingInfo);
                 results.Add(new GlossaryFileRecord(
-                    Path.GetFileNameWithoutExtension(full),
+                    existingInfo?.Name ?? Path.GetFileNameWithoutExtension(full),
                     full,
                     IsManagedInUserData: true,
                     Exists: true,
-                    EntryCount: res.Entries.Count));
+                    EntryCount: res.Entries.Count,
+                    Id: existingInfo?.Id ?? Guid.Empty,
+                    EnabledByDefault: existingInfo?.EnabledByDefault ?? false));
             }
         }
 
         foreach (string extPath in LoadExternalPaths())
         {
-            string full = Path.GetFullPath(extPath);
+            string full = NormalizePathSafe(extPath);
             if (!seenPaths.Add(full)) continue;
             bool exists = File.Exists(full);
             int count = exists ? GlossaryCsvValidator.ValidateFile(full).Entries.Count : 0;
+            settingsByPath.TryGetValue(full, out GlossaryInfo? existingInfo);
             results.Add(new GlossaryFileRecord(
-                Path.GetFileNameWithoutExtension(full),
+                existingInfo?.Name ?? Path.GetFileNameWithoutExtension(full),
                 full,
                 IsManagedInUserData: false,
                 Exists: exists,
-                EntryCount: count));
+                EntryCount: count,
+                Id: existingInfo?.Id ?? Guid.Empty,
+                EnabledByDefault: existingInfo?.EnabledByDefault ?? false));
         }
 
         return results;
     }
 
-    public GlossaryFileRecord SaveManagedGlossary(string name, IEnumerable<GlossaryEntry> entries)
+    public GlossaryFileRecord SaveManagedGlossary(string name, IEnumerable<GlossaryEntry> entries, bool? enabledByDefault = null)
+        => SaveManagedGlossaryAsync(name, entries, enabledByDefault, CancellationToken.None).GetAwaiter().GetResult();
+
+    public async Task<GlossaryFileRecord> SaveManagedGlossaryAsync(
+        string name,
+        IEnumerable<GlossaryEntry> entries,
+        bool? enabledByDefault = null,
+        CancellationToken ct = default)
     {
         string safeName = SanitizeFileName(name);
         Directory.CreateDirectory(_glossariesDir);
-        string path = Path.Combine(_glossariesDir, safeName + ".csv");
+        string path = Path.GetFullPath(Path.Combine(_glossariesDir, safeName + ".csv"));
         string csv = GlossaryCsvValidator.SerializeToCsv(entries);
-        File.WriteAllText(path, csv, Utf8NoBom);
+        await File.WriteAllTextAsync(path, csv, Utf8NoBom, ct).ConfigureAwait(false);
         GlossaryValidationResult res = GlossaryCsvValidator.ValidateContent(csv);
-        return new GlossaryFileRecord(safeName, path, IsManagedInUserData: true, Exists: true, EntryCount: res.Entries.Count);
+
+        GlossaryInfo? synced = await UpsertGlossaryInSettingsAsync(safeName, path, enabledByDefault, ct).ConfigureAwait(false);
+        return new GlossaryFileRecord(
+            safeName,
+            path,
+            IsManagedInUserData: true,
+            Exists: true,
+            EntryCount: res.Entries.Count,
+            Id: synced?.Id ?? Guid.Empty,
+            EnabledByDefault: synced?.EnabledByDefault ?? (enabledByDefault ?? false));
     }
 
-    public GlossaryValidationResult RegisterExternalGlossary(string filePath)
+    public GlossaryValidationResult RegisterExternalGlossary(string filePath, bool enabledByDefault = false)
+        => RegisterExternalGlossaryAsync(filePath, enabledByDefault, CancellationToken.None).GetAwaiter().GetResult();
+
+    public async Task<GlossaryValidationResult> RegisterExternalGlossaryAsync(
+        string filePath,
+        bool enabledByDefault = false,
+        CancellationToken ct = default)
     {
         GlossaryValidationResult validation = GlossaryCsvValidator.ValidateFile(filePath);
         if (!validation.IsValid) return validation;
 
         string full = Path.GetFullPath(filePath);
-        List<string> paths = LoadExternalPaths();
-        if (!paths.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+        string name = Path.GetFileNameWithoutExtension(full);
+
+        if (_settingsService is not null)
         {
-            paths.Add(full);
-            SaveExternalPaths(paths);
+            await UpsertGlossaryInSettingsAsync(name, full, enabledByDefault, ct).ConfigureAwait(false);
         }
+        else
+        {
+            List<string> paths = LoadExternalPaths();
+            if (!paths.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+            {
+                paths.Add(full);
+                SaveExternalPaths(paths);
+            }
+        }
+
         return validation;
     }
 
+    public async Task SetEnabledByDefaultAsync(string filePath, bool enabledByDefault, CancellationToken ct = default)
+    {
+        if (_settingsService is null || string.IsNullOrWhiteSpace(filePath)) return;
+        string full = Path.GetFullPath(filePath);
+        string name = Path.GetFileNameWithoutExtension(full);
+        await UpsertGlossaryInSettingsAsync(name, full, enabledByDefault, ct).ConfigureAwait(false);
+    }
+
     public void RemoveGlossary(string filePath, bool deleteManagedFile = true)
+        => RemoveGlossaryAsync(filePath, deleteManagedFile, CancellationToken.None).GetAwaiter().GetResult();
+
+    public async Task RemoveGlossaryAsync(string filePath, bool deleteManagedFile = true, CancellationToken ct = default)
     {
         string full = Path.GetFullPath(filePath);
-        bool isManaged = full.StartsWith(_glossariesDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        bool isManaged = IsPathInManagedDir(full);
         if (isManaged && deleteManagedFile && File.Exists(full))
         {
             File.Delete(full);
         }
+
+        if (_settingsService is not null)
+        {
+            await _settingsService.UpdateAsync(s =>
+            {
+                var remaining = s.Glossaries
+                    .Where(g => !string.Equals(NormalizePathSafe(g.Path), full, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                return s with { Glossaries = remaining };
+            }, ct).ConfigureAwait(false);
+        }
+
         List<string> paths = LoadExternalPaths();
         if (paths.RemoveAll(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)) > 0)
         {
@@ -118,6 +208,59 @@ public sealed class GlossaryService
             }
         }
         return null;
+    }
+
+    private async Task<GlossaryInfo?> UpsertGlossaryInSettingsAsync(
+        string name,
+        string fullPath,
+        bool? enabledByDefault,
+        CancellationToken ct)
+    {
+        if (_settingsService is null) return null;
+
+        GlossaryInfo? updated = null;
+        await _settingsService.UpdateAsync(s =>
+        {
+            var list = s.Glossaries.ToList();
+            int idx = list.FindIndex(g => string.Equals(NormalizePathSafe(g.Path), fullPath, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                GlossaryInfo prev = list[idx];
+                updated = prev with
+                {
+                    Name = string.IsNullOrWhiteSpace(name) ? prev.Name : name,
+                    Path = fullPath,
+                    EnabledByDefault = enabledByDefault ?? prev.EnabledByDefault
+                };
+                list[idx] = updated;
+            }
+            else
+            {
+                updated = new GlossaryInfo(
+                    Guid.NewGuid(),
+                    string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(fullPath) : name,
+                    fullPath,
+                    enabledByDefault ?? false);
+                list.Add(updated);
+            }
+            return s with { Glossaries = list };
+        }, ct).ConfigureAwait(false);
+
+        return updated;
+    }
+
+    private bool IsPathInManagedDir(string fullPath)
+    {
+        string prefix = _glossariesDir.EndsWith(Path.DirectorySeparatorChar)
+            ? _glossariesDir
+            : _glossariesDir + Path.DirectorySeparatorChar;
+        return fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizePathSafe(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
     }
 
     private List<string> LoadExternalPaths()

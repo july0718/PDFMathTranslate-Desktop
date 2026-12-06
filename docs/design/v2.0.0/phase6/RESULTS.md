@@ -12,7 +12,8 @@
 | 1 | `23c6a04` | `[v2 Phase 6] add RateLimitCalculator, GlossaryCsvValidator, GlossaryService, ProviderCatalogService, termProvider, job_glossaries, UT-OPT-03, and UT-GL-01` |
 | 2 | `83842fe` | `[v2 Phase 6] implement GlossaryPage, GlossaryViewModel, and TranslatePage advanced options & glossary attachment` |
 | 3 | `e43c9f4` | `[v2 Phase 6] implement SettingsPage, SettingsViewModel, dynamic 24-provider form, bridge import-config UI, and ko/en LocalizationService` |
-| 4 | *(본 커밋)* | `[v2 Phase 6] add UI-03/UI-12 tests and record Phase 6 verification results (25 A-items checklist)` |
+| 4 | `076fbbc` | `[v2 Phase 6] add UI-03/UI-12 tests and record Phase 6 verification results (25 A-items checklist)` |
+| 5 | *(본 커밋)* | `[v2 Phase 6] fix UI-thread crash, add global exception handlers, unify profiles/glossaries, fix secret masking, per-secret import, and consistent redaction` |
 
 ## 2. `06_FEATURE_MAPPING.md` A 항목 25개 완료 체크리스트 (100% 반영)
 
@@ -55,12 +56,14 @@
 - 결과: **PASS** (경고 0, 오류 0)
 
 ### 3.2 .NET 단위·통합 테스트 (`dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"`)
-- 총 **152건 / 152건 PASS** (실패 0, 건너뜀 0)
+- 총 **157건 / 157건 PASS** (실패 0, 건너뜀 0)
   - `PDFMathTranslate.Lifecycle.Tests` (`net10.0-windows`): **17 / 17**
   - `PDFMathTranslate.Lifecycle.Tests` (`net48`): **17 / 17**
   - `PDFMathTranslate.Core.Tests` (`net10.0`): **64 / 64** (`UT-OPT-03` 7케이스, `UT-GL-01` BOM/헤더누락/구분자오류/중복/왕복 포함)
-  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): **40 / 40** (`ProviderCatalogService` 캐시·엔진 태그 무효화·DPAPI 저장·평문 미노출, `GlossaryService`, `SqliteJobStore.job_glossaries` 및 파일 누락 사전 검사 포함)
-  - `PDFMathTranslate.App.Tests` (`net10.0-windows`): **14 / 14** (`UI-03` 동적 프로필·비밀 마스킹·`enhance_compatibility` 연동·등록 시점 스냅샷 격리·용어집 저장, `UI-12` `ko`/`en` 전환 및 `Strings.{ko,en}.resx` 누락 키 0 자동 검사 포함)
+  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): **42 / 42** (`ProviderCatalogService` 캐시·엔진 태그 무효화·DPAPI 저장·평문 미노출, `GlossaryService`, `SqliteJobStore.job_glossaries` 및 파일 누락 사전 검사, `LogRedactor` 및 `SqliteJobStore.error_detail`의 `C:\Users\<name>`·부분 `sk-` 마스킹 포함)
+  - `PDFMathTranslate.App.Tests` (`net10.0-windows`): **17 / 17** (`UI-03` 저장/재선택/재시작 후 마스킹 유지, 번역 화면 프로필 목록=설정 목록, 단일 UI 스레드 `SynchronizationContext` 비-UI 스레드 갱신 금지 검증, 용어집 등록→번역 화면 체크→`job_glossaries` 기록, `%ENVVAR%` 확장 및 개별 비밀 키 선택 가져오기, 전역 예외 마스킹 포맷, `UI-12` `ko`/`en` 전환 및 `Strings.{ko,en}.resx` 누락 키 0 자동 검사 포함)
+- Python 브리지 단위 테스트 (`tests/Bridge.Tests`): **9 / 9 PASS** (`redact.py` 부분 `sk-` 및 Windows 홈 경로 마스킹 포함)
+- `src/App/**/*.cs` `ConfigureAwait` 감사: **0건**
 
 ### 3.3 실엔진 통합 테스트 (`Category=RealEngine`, `.devenv\runtime\versions\v2.10.2\pdf2zh` + `.devenv\home`)
 - `IT_BR_06_InvalidOpenAiKey_MapsToAuthFailed_AndRedactsKey` (명백한 가짜 키 사용): **PASS** (6s)
@@ -77,7 +80,9 @@
 | 원격 GitHub Actions CI | 미실행 | 사용자 수동 시연 및 Phase 6 승인·push 승인 후 실행 예정 |
 | 사용자 GUI 수동 시연 | 대기 중 | 아래 §5 절차로 사용자 수동 시연 예정 |
 
-## 5. Phase 6 수동 시연 절차 (격리 환경)
+## 5. Phase 6 수동 재시연 절차 (격리 환경)
+
+*(이전 시연 앱 창이 열려 있다면 먼저 닫은 뒤 실행하세요.)*
 
 1. 최신 앱을 `.devenv\rt-test\app\1.3.0`에 발행하고 격리 `userdata`로 실행합니다:
    ```powershell
@@ -88,18 +93,16 @@
 
    $env:PMT_ENGINE_ROOT = "$dev\runtime\versions\v2.10.2\pdf2zh"
    $env:PMT_BRIDGE_HOME = "$dev\home"
-   & "$dev\rt-test\app\1.3.0\PDFMathTranslate.App.exe" --userdata "$dev\work\re06-userdata"
+   & "$dev\rt-test\app\1.3.0\PDFMathTranslate.App.exe" --userdata "$dev\work\re06b-userdata"
    ```
-2. **서비스 추가·키 마스킹 (`설정 > 번역 서비스`)**:
-   - 24개 서비스 목록 로드 확인 → `CLITranslator` 또는 `ClaudeCode` 선택 시 외부 명령 실행 경고 배너 확인.
-   - `OpenAI` 선택 후 가짜 키(`sk-manual-demo-9999`) 입력 → `프로필 저장 (DPAPI)` 클릭 → 입력칸 비워지고 `저장된 값: ••••9999` 표시 확인, `.devenv\work\re06-userdata\settings.json`과 `cache\describe-v2.10.2.json`에 평문 키 0건 확인.
-3. **고급 옵션 실제 번역 반영 (`문서 번역 > 고급 번역 옵션`)**:
-   - `호환성 향상` 체크 시 `PDF 정리 생략`·`서식 있는 텍스트 번역 비활성` 자동 체크 확인.
-   - `Dual 번역문 우선` 또는 `자동 추출 용어집 CSV 저장` 등 고급 옵션을 켜고 1페이지 PDF 번역 실행 → 정상 완료 확인.
-4. **용어집 적용 (`용어집` + `문서 번역`)**:
-   - `용어집` 화면에서 새 용어집(`source,target,tgt_lng`) 생성·저장 → `문서 번역`에서 `[CSV 추가]`로 첨부 후 번역 실행, `jobs.db` `job_glossaries` 기록 확인.
-5. **기존 `config.v3.toml` 읽기 전용 가져오기 (`설정 > 기존 설정 가져오기`)**:
-   - 실제 `%USERPROFILE%\.config\pdf2zh\config.v3.toml` 경로 지정 → `[미리보기]`(비밀 존재 여부만 표시) → `[가져오기 실행]` 후 `"원본 파일에 API 키가 평문으로 남아 있을 수 있음"` 안내 확인.
-   - 전/후 `(Get-FileHash "$env:USERPROFILE\.config\pdf2zh\config.v3.toml" -Algorithm SHA256).Hash.ToLower()`가 `abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc`로 불변인지 확인.
-6. **한/영 전환 (`설정 > 일반`)**:
-   - `UI 언어`를 `en`으로 변경 후 `일반 설정 저장` 클릭 → 좌측 내비게이션 메뉴가 영어(`Translate`, `Queue`, `History`, `PDF Viewer`, `Glossary`, `Settings` 등)로 즉시 전환되고, `ko`로 되돌리면 한국어로 복원되는지 확인.
+2. **키 마스킹 유지 (`설정 > 번역 서비스`)**:
+   - `[새 프로필]` → `OpenAI` 선택, 가짜 키(`sk-manual-demo-9999`) 입력 → `프로필 저장 (DPAPI)` 클릭 → 입력칸이 비워지고 즉시 `저장된 값: ••••••••9999`가 표시되는지 확인.
+   - 좌측 목록에서 `SiliconFlow Free`를 눌렀다가 방금 저장한 OpenAI 프로필을 다시 클릭했을 때, 그리고 앱을 종료·재시작한 뒤 해당 프로필을 선택했을 때도 `저장된 값: ••••••••9999`가 유지되는지 확인.
+3. **번역 화면 프로필·용어집 선택 (`용어집` + `문서 번역`)**:
+   - `용어집` 화면에서 용어집을 만들고 `기본 활성화`를 체크해 저장 → `settings.json`의 `glossaries[]`에 등록되는지 확인.
+   - `문서 번역` 화면에서:
+     - `번역 서비스` 드롭다운에 `SiliconFlow Free` + 방금 설정에서 추가한 OpenAI 프로필이 그대로 표시되고 `[설정에서 서비스 추가]` 버튼이 설정 화면으로 이동하는지 확인(인라인 키 입력란 없음).
+     - `고급 번역 옵션` Expander 밖, 서비스 선택 바로 아래 `용어집` 체크 목록에 등록한 용어집이 체크된 상태로 표시되는지 확인.
+4. **기존 `config.v3.toml` 개별 키 선택 및 환경변수 확장 (`설정 > 기존 설정 가져오기`)**:
+   - `%USERPROFILE%\.config\pdf2zh\config.v3.toml` 파일이 존재하면 기본 경로가 자동 입력되어 있는지 확인(또는 직접 `%USERPROFILE%\.config\pdf2zh\config.v3.toml` 입력).
+   - `[미리보기]` 클릭 → 감지된 비밀 필드마다 개별 체크박스가 표시되는지 확인 → 원하는 키만 선택 후 `[가져오기 실행]` → 원본 SHA-256 불변(`abd93a9f8a671c749c760795dadda0526775fded4312f1e39813761d3f4dacdc`) 확인.

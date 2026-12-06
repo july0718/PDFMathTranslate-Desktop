@@ -27,6 +27,9 @@ public sealed partial class GlossaryViewModel : ObservableObject
     private string _glossaryNameInput = "my-glossary";
 
     [ObservableProperty]
+    private bool _enabledByDefaultInput;
+
+    [ObservableProperty]
     private string _statusMessage = string.Empty;
 
     [ObservableProperty]
@@ -52,6 +55,7 @@ public sealed partial class GlossaryViewModel : ObservableObject
         if (value is null) return;
 
         GlossaryNameInput = value.Name;
+        EnabledByDefaultInput = value.EnabledByDefault;
         if (!File.Exists(value.FilePath))
         {
             SetError($"용어집 파일을 찾을 수 없습니다: {value.FilePath}");
@@ -76,10 +80,15 @@ public sealed partial class GlossaryViewModel : ObservableObject
     [RelayCommand]
     public void RefreshList()
     {
+        string? prevPath = SelectedGlossary?.FilePath;
         Glossaries.Clear();
         foreach (GlossaryFileRecord rec in _glossaryService.ListGlossaries())
         {
             Glossaries.Add(rec);
+        }
+        if (!string.IsNullOrEmpty(prevPath))
+        {
+            SelectedGlossary = Glossaries.FirstOrDefault(g => string.Equals(g.FilePath, prevPath, StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -96,7 +105,7 @@ public sealed partial class GlossaryViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void SaveCurrentGlossary()
+    public async Task SaveCurrentGlossaryAsync()
     {
         ClearError();
         var validEntries = Entries
@@ -110,16 +119,34 @@ public sealed partial class GlossaryViewModel : ObservableObject
             return;
         }
 
-        GlossaryFileRecord saved = _glossaryService.SaveManagedGlossary(GlossaryNameInput, validEntries);
+        GlossaryFileRecord saved = await _glossaryService.SaveManagedGlossaryAsync(
+            GlossaryNameInput,
+            validEntries,
+            enabledByDefault: EnabledByDefaultInput);
         RefreshList();
         SelectedGlossary = Glossaries.FirstOrDefault(g => string.Equals(g.FilePath, saved.FilePath, StringComparison.OrdinalIgnoreCase));
-        StatusMessage = $"용어집 저장 완료: {saved.Name}.csv ({saved.EntryCount}개 항목)";
+        StatusMessage = $"용어집 저장 완료: {saved.Name}.csv ({saved.EntryCount}개 항목, 기본 활성화={(saved.EnabledByDefault ? "예" : "아니오")})";
     }
 
-    public bool RegisterExternalFile(string filePath)
+    [RelayCommand]
+    public async Task ToggleDefaultEnabledAsync(GlossaryFileRecord? record)
+    {
+        if (record is null) return;
+        ClearError();
+        bool next = !record.EnabledByDefault;
+        await _glossaryService.SetEnabledByDefaultAsync(record.FilePath, next);
+        RefreshList();
+        if (SelectedGlossary is not null && string.Equals(SelectedGlossary.FilePath, record.FilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            EnabledByDefaultInput = next;
+        }
+        StatusMessage = $"'{record.Name}' 기본 활성화: {(next ? "켜짐" : "꺼짐")}";
+    }
+
+    public async Task<bool> RegisterExternalFileAsync(string filePath)
     {
         ClearError();
-        GlossaryValidationResult res = _glossaryService.RegisterExternalGlossary(filePath);
+        GlossaryValidationResult res = await _glossaryService.RegisterExternalGlossaryAsync(filePath, enabledByDefault: EnabledByDefaultInput);
         if (!res.IsValid)
         {
             string msg = string.Join("; ", res.Issues.Where(i => i.IsError).Select(i => $"줄 {i.LineNumber}: {i.Message}"));
@@ -133,11 +160,11 @@ public sealed partial class GlossaryViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DeleteSelectedGlossary()
+    public async Task DeleteSelectedGlossaryAsync()
     {
         if (SelectedGlossary is null) return;
         string path = SelectedGlossary.FilePath;
-        _glossaryService.RemoveGlossary(path, deleteManagedFile: SelectedGlossary.IsManagedInUserData);
+        await _glossaryService.RemoveGlossaryAsync(path, deleteManagedFile: SelectedGlossary.IsManagedInUserData);
         SelectedGlossary = null;
         Entries.Clear();
         RefreshList();

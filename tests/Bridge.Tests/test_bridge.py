@@ -410,6 +410,25 @@ class BridgeProtocolTests(unittest.TestCase):
             self.assertEqual(frames[0]["type"], "error")
             self.assertEqual(frames[0]["code"], "ENGINE_INCOMPATIBLE")
 
+    def test_redact_masks_partial_sk_keys_and_windows_user_paths(self):
+        sys.path.insert(0, os.path.join(REPO_ROOT, "backend", "pmt_bridge"))
+        try:
+            from redact import Redactor
+            r = Redactor()
+            sample = (
+                r"Incorrect API key provided: sk-xxxx*****1234 and sk-proj-abc••••9999 "
+                r"at C:\Users\alice\Desktop\a.pdf and C:/Users/bob/docs/b.pdf"
+            )
+            masked = r.mask(sample)
+            self.assertNotIn("sk-xxxx*****1234", masked)
+            self.assertNotIn("sk-proj-abc••••9999", masked)
+            self.assertNotIn(r"C:\Users\alice", masked)
+            self.assertNotIn("C:/Users/bob", masked)
+            self.assertIn("sk-***", masked)
+            self.assertIn("<USER>", masked)
+        finally:
+            sys.path.pop(0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,15 +10,28 @@ public sealed class LogRedactor
 {
     private readonly object _gate = new();
     private readonly List<string> _secrets = new();
-    private readonly string _userProfile;
+    private readonly List<string> _userProfiles = new();
 
     private static readonly Regex BearerRegex = new(@"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", RegexOptions.Compiled);
-    private static readonly Regex SkKeyRegex = new(@"\bsk-[A-Za-z0-9\-_]{10,}\b", RegexOptions.Compiled);
+    private static readonly Regex SkKeyRegex = new(@"(?i)\bsk-[A-Za-z0-9\-_*•]{4,}", RegexOptions.Compiled);
     private static readonly Regex QuerySecretRegex = new(@"(?i)([?&](?:api[_-]?key|key|token|secret)=)([^&\s""']+)", RegexOptions.Compiled);
+    private static readonly Regex WinUserBackslashRegex = new(@"(?i)[A-Za-z]:\\{1,2}Users\\{1,2}[^\\/\s""'<>|,;:\)\]]+", RegexOptions.Compiled);
+    private static readonly Regex WinUserSlashRegex = new(@"(?i)[A-Za-z]:/Users/[^/\s""'<>|,;:\)\]]+", RegexOptions.Compiled);
 
     public LogRedactor(string? userProfileOverride = null)
     {
-        _userProfile = userProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfileOverride) && userProfileOverride.Length > 3)
+        {
+            _userProfiles.Add(userProfileOverride);
+        }
+        string osProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(osProfile) && osProfile.Length > 3 &&
+            !_userProfiles.Contains(osProfile, StringComparer.OrdinalIgnoreCase))
+        {
+            _userProfiles.Add(osProfile);
+        }
+        // Sort longest first so nested overrides like C:\Users\x\...\.devenv\home redact cleanly
+        _userProfiles.Sort((a, b) => b.Length.CompareTo(a.Length));
     }
 
     public void RegisterSecret(string? secret)
@@ -58,18 +71,26 @@ public sealed class LogRedactor
         }
 
         result = BearerRegex.Replace(result, "$1[REDACTED]");
-        result = SkKeyRegex.Replace(result, "[REDACTED]");
+        result = SkKeyRegex.Replace(result, "sk-***");
         result = QuerySecretRegex.Replace(result, "$1[REDACTED]");
 
-        if (!string.IsNullOrEmpty(_userProfile) && _userProfile.Length > 3)
+        foreach (string profile in _userProfiles)
         {
-            result = result.Replace(_userProfile, "<USER>", StringComparison.OrdinalIgnoreCase);
-            string alt = _userProfile.Replace('\\', '/');
-            if (!string.Equals(alt, _userProfile, StringComparison.Ordinal))
+            result = result.Replace(profile, "<USER>", StringComparison.OrdinalIgnoreCase);
+            string alt = profile.Replace('\\', '/');
+            if (!string.Equals(alt, profile, StringComparison.Ordinal))
             {
                 result = result.Replace(alt, "<USER>", StringComparison.OrdinalIgnoreCase);
             }
+            string escaped = profile.Replace("\\", "\\\\");
+            if (!string.Equals(escaped, profile, StringComparison.Ordinal))
+            {
+                result = result.Replace(escaped, "<USER>", StringComparison.OrdinalIgnoreCase);
+            }
         }
+
+        result = WinUserBackslashRegex.Replace(result, "<USER>");
+        result = WinUserSlashRegex.Replace(result, "<USER>");
 
         return result;
     }

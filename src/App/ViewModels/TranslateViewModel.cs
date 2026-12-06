@@ -25,14 +25,39 @@ public sealed record DocumentItemViewModel(
 }
 
 public sealed record LanguageChoice(string Code, string DisplayName);
-public sealed record ProviderChoice(string EngineType, string DisplayName, bool RequiresApiKey, string? SecretFieldName);
+
+public sealed partial class SelectableGlossaryItem : ObservableObject
+{
+    public Guid Id { get; }
+    public string Name { get; }
+    public string Path { get; }
+    public bool Exists { get; }
+    internal bool LastEnabledByDefault { get; }
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public string DisplayLabel => Exists ? Name : $"{Name} (파일 없음)";
+
+    public SelectableGlossaryItem(Guid id, string name, string path, bool isSelected, bool exists, bool enabledByDefault)
+    {
+        Id = id;
+        Name = name;
+        Path = path;
+        _isSelected = isSelected;
+        Exists = exists;
+        LastEnabledByDefault = enabledByDefault;
+    }
+}
 
 public delegate IReadOnlyList<string> MoveOutputsDelegate(TranslationResult result, string outputFolder, OutputConflictPolicy policy);
 
 /// <summary>
-/// Phase 3 single-job TranslateViewModel (05_UI_UX_DESIGN.md §3.1).
-/// Displays progress strictly as stage name + percentage (never "page n"),
-/// exposes no pause/resume UI, and hides deprecated watermark/table_model options (F-03/F-04).
+/// Translate page ViewModel (05_UI_UX_DESIGN.md §3.1).
+/// Selects translation service strictly from saved SettingsService.Current.Providers profiles
+/// (API keys are managed only in Settings), displays managed glossaries synced from
+/// SettingsService.Current.Glossaries, shows progress strictly as stage name + percentage
+/// (never "page n"), exposes no pause/resume UI, and hides deprecated watermark/table_model (F-03/F-04).
 /// </summary>
 public sealed partial class TranslateViewModel : ObservableObject
 {
@@ -45,6 +70,7 @@ public sealed partial class TranslateViewModel : ObservableObject
     private readonly string _jobsWorkRoot;
     private readonly TranslationQueueService? _queueService;
     private readonly IUiRefreshTimer? _refreshTimer;
+    private readonly SynchronizationContext? _uiSyncContext;
     private ITranslationSession? _activeSession;
     private string? _activeQueueJobId;
     private int _queueProgressDirty;
@@ -53,10 +79,15 @@ public sealed partial class TranslateViewModel : ObservableObject
 
     public ObservableCollection<DocumentItemViewModel> Documents { get; } = new();
     public ObservableCollection<string> LastOutputPaths { get; } = new();
+    public ObservableCollection<SelectableGlossaryItem> ManagedGlossaries { get; } = new();
     public ObservableCollection<string> AttachedGlossaryPaths { get; } = new();
     public ObservableCollection<ProviderProfile> SavedProfiles { get; } = new();
 
+    public bool HasManagedGlossaries => ManagedGlossaries.Count > 0;
+    public bool HasNoManagedGlossaries => ManagedGlossaries.Count == 0;
+
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
     private ProviderProfile? _selectedSavedProfile;
 
     // Advanced options (06_FEATURE_MAPPING.md A-items; watermark_output_mode F-03 & table_model F-04 excluded)
@@ -112,14 +143,6 @@ public sealed partial class TranslateViewModel : ObservableObject
         new LanguageChoice("es", "스페인어 (es)")
     };
 
-    public IReadOnlyList<ProviderChoice> Providers { get; } = new[]
-    {
-        new ProviderChoice("SiliconFlowFree", "SiliconFlow Free (무료)", false, null),
-        new ProviderChoice("OpenAI", "OpenAI", true, "openai_api_key"),
-        new ProviderChoice("DeepL", "DeepL", true, "deepl_auth_key"),
-        new ProviderChoice("Gemini", "Google Gemini", true, "gemini_api_key")
-    };
-
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
     private string _langIn = "en";
@@ -127,22 +150,6 @@ public sealed partial class TranslateViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
     private string _langOut = "ko";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsApiKeyRequired))]
-    [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
-    private ProviderChoice _selectedProvider;
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
-    private string _apiKeyInput = string.Empty;
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
-    private bool _hasSavedApiKey;
-
-    [ObservableProperty]
-    private string _savedApiKeyMask = string.Empty;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
@@ -199,7 +206,6 @@ public sealed partial class TranslateViewModel : ObservableObject
     private bool _hasError;
 
     public bool IsEngineAvailable => _backend is not null;
-    public bool IsApiKeyRequired => SelectedProvider.RequiresApiKey;
 
     public TranslateViewModel(
         DocumentService documentService,
@@ -221,13 +227,13 @@ public sealed partial class TranslateViewModel : ObservableObject
         _jobsWorkRoot = jobsWorkRoot;
         _queueService = queueService;
         _refreshTimer = refreshTimer;
+        _uiSyncContext = SynchronizationContext.Current;
 
-        _selectedProvider = Providers[0];
         _outputFolder = settingsService.Current.Translation.OutputFolder;
         _langIn = settingsService.Current.Translation.DefaultLangIn;
         _langOut = settingsService.Current.Translation.DefaultLangOut;
         SyncFromSettings();
-        _settingsService.SettingsChanged += _ => SyncFromSettings();
+        _settingsService.SettingsChanged += _ => PostToUi(SyncFromSettings);
 
         if (!IsEngineAvailable)
         {
@@ -249,6 +255,18 @@ public sealed partial class TranslateViewModel : ObservableObject
         }
     }
 
+    private void PostToUi(Action action)
+    {
+        if (_uiSyncContext is null || ReferenceEquals(SynchronizationContext.Current, _uiSyncContext))
+        {
+            action();
+        }
+        else
+        {
+            _uiSyncContext.Post(_ => action(), null);
+        }
+    }
+
     public void SyncOutputFolderFromSettings()
     {
         OutputFolder = _settingsService.Current.Translation.OutputFolder;
@@ -257,16 +275,45 @@ public sealed partial class TranslateViewModel : ObservableObject
     public void SyncFromSettings()
     {
         AppSettings cur = _settingsService.Current;
+
+        Guid? prevProfileId = SelectedSavedProfile?.Id;
         SavedProfiles.Clear();
         foreach (ProviderProfile p in cur.Providers)
         {
             SavedProfiles.Add(p);
         }
-        if (SelectedSavedProfile is null || !SavedProfiles.Any(p => p.Id == SelectedSavedProfile.Id))
+        SelectedSavedProfile = (prevProfileId.HasValue ? SavedProfiles.FirstOrDefault(p => p.Id == prevProfileId.Value) : null)
+            ?? SavedProfiles.FirstOrDefault(p => p.Id == cur.Translation.DefaultProviderProfileId)
+            ?? SavedProfiles.FirstOrDefault();
+
+        // Sync managed glossaries from settings.glossaries, preserving user's manual selection
+        // unless a glossary is newly added or its EnabledByDefault flag changed in Settings/GlossaryPage.
+        var prevGlossaries = ManagedGlossaries.ToDictionary(
+            g => NormalizePathSafe(g.Path),
+            g => g,
+            StringComparer.OrdinalIgnoreCase);
+
+        ManagedGlossaries.Clear();
+        foreach (GlossaryInfo info in cur.Glossaries)
         {
-            SelectedSavedProfile = SavedProfiles.FirstOrDefault(p => p.Id == cur.Translation.DefaultProviderProfileId)
-                ?? SavedProfiles.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(info.Path)) continue;
+            string norm = NormalizePathSafe(info.Path);
+            bool isSelected = info.EnabledByDefault;
+            if (prevGlossaries.TryGetValue(norm, out SelectableGlossaryItem? existing) &&
+                existing.LastEnabledByDefault == info.EnabledByDefault)
+            {
+                isSelected = existing.IsSelected;
+            }
+            ManagedGlossaries.Add(new SelectableGlossaryItem(
+                info.Id,
+                string.IsNullOrWhiteSpace(info.Name) ? Path.GetFileNameWithoutExtension(norm) : info.Name,
+                norm,
+                isSelected,
+                File.Exists(norm),
+                info.EnabledByDefault));
         }
+        OnPropertyChanged(nameof(HasManagedGlossaries));
+        OnPropertyChanged(nameof(HasNoManagedGlossaries));
     }
 
     public void AttachGlossary(string filePath)
@@ -293,7 +340,7 @@ public sealed partial class TranslateViewModel : ObservableObject
         }
         else
         {
-            RefreshQueueProgressNow();
+            PostToUi(RefreshQueueProgressNow);
         }
     }
 
@@ -344,42 +391,6 @@ public sealed partial class TranslateViewModel : ObservableObject
                 foreach (string p in paths) LastOutputPaths.Add(p);
             }
         }
-    }
-
-    partial void OnSelectedProviderChanged(ProviderChoice value)
-    {
-        _ = RefreshSavedKeyStatusAsync(CancellationToken.None);
-    }
-
-    public async Task RefreshSavedKeyStatusAsync(CancellationToken ct)
-    {
-        if (!SelectedProvider.RequiresApiKey || string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
-        {
-            HasSavedApiKey = false;
-            SavedApiKeyMask = string.Empty;
-            return;
-        }
-
-        string secretKey = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
-        string? existing = await _secretStore.GetAsync(secretKey, ct).ConfigureAwait(false);
-        HasSavedApiKey = !string.IsNullOrEmpty(existing);
-        SavedApiKeyMask = HasSavedApiKey
-            ? (existing!.Length <= 4 ? "••••••••" : "••••••••" + existing[^4..])
-            : string.Empty;
-        StartTranslationCommand.NotifyCanExecuteChanged();
-    }
-
-    [RelayCommand]
-    public async Task SaveApiKeyAsync()
-    {
-        if (!SelectedProvider.RequiresApiKey || string.IsNullOrEmpty(SelectedProvider.SecretFieldName)) return;
-        if (string.IsNullOrWhiteSpace(ApiKeyInput)) return;
-
-        string secretKey = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
-        await _secretStore.SetAsync(secretKey, ApiKeyInput.Trim(), CancellationToken.None);
-        ApiKeyInput = string.Empty;
-        await RefreshSavedKeyStatusAsync(CancellationToken.None);
-        StatusMessage = "API 키를 안전하게 저장했습니다 (DPAPI).";
     }
 
     public async Task AddFilesAsync(IEnumerable<string> paths, CancellationToken ct = default)
@@ -442,7 +453,7 @@ public sealed partial class TranslateViewModel : ObservableObject
         if (!IsEngineAvailable || IsEnqueueing || Documents.Count == 0) return false;
         if (_queueService is null && IsTranslating) return false;
         if (string.IsNullOrWhiteSpace(OutputFolder)) return false;
-        if (SelectedProvider.RequiresApiKey && !HasSavedApiKey && string.IsNullOrWhiteSpace(ApiKeyInput)) return false;
+        if (SelectedSavedProfile is null) return false;
 
         TranslationOptions opts = BuildCurrentOptions();
         IReadOnlyList<ValidationIssue> issues = TranslationOptionsValidator.Validate(opts, Documents[0].PageCount);
@@ -452,31 +463,12 @@ public sealed partial class TranslateViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStartTranslation))]
     private async Task StartTranslationAsync()
     {
-        if (_backend is null || Documents.Count == 0) return;
+        if (_backend is null || Documents.Count == 0 || SelectedSavedProfile is null) return;
 
         ClearError();
         LastOutputPaths.Clear();
 
-        // Save newly entered API key into DPAPI store before launching bridge, then clear UI box
-        var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
-        {
-            string secretKey = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
-            if (!string.IsNullOrWhiteSpace(ApiKeyInput))
-            {
-                await _secretStore.SetAsync(secretKey, ApiKeyInput.Trim(), CancellationToken.None);
-                ApiKeyInput = string.Empty;
-                await RefreshSavedKeyStatusAsync(CancellationToken.None);
-            }
-            string? resolved = await _secretStore.GetAsync(secretKey, CancellationToken.None);
-            if (string.IsNullOrWhiteSpace(resolved))
-            {
-                SetError("API 키가 필요합니다.");
-                return;
-            }
-            secrets[SelectedProvider.SecretFieldName] = resolved;
-        }
-
+        ProviderProfile profile = SelectedSavedProfile;
         DocumentItemViewModel targetDoc = Documents[0];
         TranslationOptions options = BuildCurrentOptions();
         IReadOnlyList<ValidationIssue> issues = TranslationOptionsValidator.Validate(options, targetDoc.PageCount);
@@ -487,55 +479,39 @@ public sealed partial class TranslateViewModel : ObservableObject
             return;
         }
 
+        // Validate attached glossaries exist before starting or enqueuing
+        string? glossaryErr = GlossaryService.ValidateAttachedPathsExist(options.GlossaryPaths);
+        if (!string.IsNullOrEmpty(glossaryErr))
+        {
+            SetError(glossaryErr);
+            return;
+        }
+
         await _settingsService.UpdateAsync(s => s with
         {
             Translation = s.Translation with
             {
                 DefaultLangIn = LangIn,
                 DefaultLangOut = LangOut,
+                DefaultProviderProfileId = profile.Id,
                 OutputFolder = OutputFolder
             }
         }, CancellationToken.None);
 
-        // Phase 4: when TranslationQueueService is wired, enqueue all non-duplicate documents into the persistent queue
+        var providerCfg = new TranslationProviderConfig(
+            profile.Id,
+            profile.EngineType,
+            new Dictionary<string, JsonElement>(profile.Fields, StringComparer.Ordinal),
+            new Dictionary<string, string>(profile.SecretRefs, StringComparer.Ordinal),
+            QpsOverride: profile.Qps,
+            PoolMaxWorkersOverride: profile.PoolMaxWorkers);
+
+        // Phase 4+: when TranslationQueueService is wired, enqueue all non-duplicate documents into the persistent queue
         if (_queueService is not null)
         {
             IsEnqueueing = true;
             try
             {
-                TranslationProviderConfig providerCfg;
-                string providerDisplayName;
-                if (SelectedSavedProfile is not null &&
-                    string.Equals(SelectedSavedProfile.EngineType, SelectedProvider.EngineType, StringComparison.OrdinalIgnoreCase))
-                {
-                    var mergedRefs = new Dictionary<string, string>(SelectedSavedProfile.SecretRefs, StringComparer.Ordinal);
-                    if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName) &&
-                        !mergedRefs.ContainsKey(SelectedProvider.SecretFieldName))
-                    {
-                        mergedRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
-                    }
-                    providerCfg = new TranslationProviderConfig(
-                        SelectedSavedProfile.Id,
-                        SelectedSavedProfile.EngineType,
-                        new Dictionary<string, JsonElement>(SelectedSavedProfile.Fields, StringComparer.Ordinal),
-                        mergedRefs);
-                    providerDisplayName = SelectedSavedProfile.DisplayName;
-                }
-                else
-                {
-                    var secretRefs = new Dictionary<string, string>(StringComparer.Ordinal);
-                    if (SelectedProvider.RequiresApiKey && !string.IsNullOrEmpty(SelectedProvider.SecretFieldName))
-                    {
-                        secretRefs[SelectedProvider.SecretFieldName] = BuildSecretKey(SelectedProvider.EngineType, SelectedProvider.SecretFieldName);
-                    }
-                    providerCfg = new TranslationProviderConfig(
-                        SettingsService.DefaultSiliconFlowProfileId,
-                        SelectedProvider.EngineType,
-                        new Dictionary<string, JsonElement>(),
-                        secretRefs);
-                    providerDisplayName = SelectedProvider.DisplayName;
-                }
-
                 // Resolve optional dedicated term-extraction provider snapshot from settings (if configured)
                 TranslationProviderConfig? termProviderCfg = null;
                 if (_settingsService.Current.Translation.TermProviderProfileId is Guid termId)
@@ -551,14 +527,6 @@ public sealed partial class TranslateViewModel : ObservableObject
                             QpsOverride: _settingsService.Current.Translation.TermQps,
                             PoolMaxWorkersOverride: _settingsService.Current.Translation.TermPoolMaxWorkers);
                     }
-                }
-
-                // Validate attached glossaries exist before enqueuing
-                string? glossaryErr = GlossaryService.ValidateAttachedPathsExist(options.GlossaryPaths);
-                if (!string.IsNullOrEmpty(glossaryErr))
-                {
-                    SetError(glossaryErr);
-                    return;
                 }
 
                 var activeOrQueuedPaths = new HashSet<string>(
@@ -586,7 +554,7 @@ public sealed partial class TranslateViewModel : ObservableObject
                         OutputFolder: OutputFolder,
                         Options: options,
                         Provider: providerCfg,
-                        ProviderDisplayName: providerDisplayName,
+                        ProviderDisplayName: profile.DisplayName,
                         TermProvider: termProviderCfg), CancellationToken.None);
                     enqueued++;
                 }
@@ -626,6 +594,17 @@ public sealed partial class TranslateViewModel : ObservableObject
             }
         }
 
+        // Standalone fallback (used in unit tests without TranslationQueueService)
+        var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in profile.SecretRefs)
+        {
+            string? val = await _secretStore.GetAsync(kv.Value, CancellationToken.None);
+            if (!string.IsNullOrEmpty(val))
+            {
+                secrets[kv.Key] = val;
+            }
+        }
+
         string jobId = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
         string jobOutDir = Path.Combine(_jobsWorkRoot, jobId, "out");
         Directory.CreateDirectory(jobOutDir);
@@ -635,10 +614,7 @@ public sealed partial class TranslateViewModel : ObservableObject
             InputPath: targetDoc.FullPath,
             WorkDir: jobOutDir,
             Options: options,
-            Provider: new TranslationProviderConfig(
-                SettingsService.DefaultSiliconFlowProfileId,
-                SelectedProvider.EngineType,
-                new Dictionary<string, JsonElement>()),
+            Provider: providerCfg,
             Secrets: secrets);
 
         IsTranslating = true;
@@ -750,6 +726,24 @@ public sealed partial class TranslateViewModel : ObservableObject
     public TranslationOptions BuildCurrentOptions()
     {
         PageRangeParseResult parsedPages = PageRangeParser.Parse(Pages, Documents.Count > 0 ? Documents[0].PageCount : null);
+
+        var combinedGlossaries = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SelectableGlossaryItem g in ManagedGlossaries)
+        {
+            if (g.IsSelected && !string.IsNullOrWhiteSpace(g.Path) && seen.Add(g.Path))
+            {
+                combinedGlossaries.Add(g.Path);
+            }
+        }
+        foreach (string p in AttachedGlossaryPaths)
+        {
+            if (!string.IsNullOrWhiteSpace(p) && seen.Add(p))
+            {
+                combinedGlossaries.Add(p);
+            }
+        }
+
         return new TranslationOptions
         {
             LangIn = LangIn,
@@ -763,7 +757,7 @@ public sealed partial class TranslateViewModel : ObservableObject
             PoolMaxWorkers = PoolMaxWorkers,
             IgnoreCache = IgnoreCache,
             CustomSystemPrompt = string.IsNullOrWhiteSpace(CustomSystemPrompt) ? null : CustomSystemPrompt.Trim(),
-            GlossaryPaths = AttachedGlossaryPaths.ToList(),
+            GlossaryPaths = combinedGlossaries,
             AutoExtractGlossary = AutoExtractGlossary,
             SaveAutoExtractedGlossary = SaveAutoExtractedGlossary,
             MinTextLength = MinTextLength,
@@ -789,9 +783,6 @@ public sealed partial class TranslateViewModel : ObservableObject
             RpcDoclayout = string.IsNullOrWhiteSpace(RpcDoclayout) ? null : RpcDoclayout.Trim()
         };
     }
-
-    private static string BuildSecretKey(string engineType, string fieldName)
-        => $"provider/{engineType.ToLowerInvariant()}/{fieldName}";
 
     private void ClearError()
     {

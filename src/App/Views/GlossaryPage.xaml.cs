@@ -17,7 +17,7 @@ public partial class GlossaryPage : Page
         Loaded += (_, _) => _viewModel.RefreshList();
     }
 
-    private void OnImportExternalCsvClick(object sender, RoutedEventArgs e)
+    private async void OnImportExternalCsvClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -26,7 +26,7 @@ public partial class GlossaryPage : Page
         };
         if (dialog.ShowDialog() == true)
         {
-            _viewModel.RegisterExternalFile(dialog.FileName);
+            await _viewModel.RegisterExternalFileAsync(dialog.FileName);
         }
     }
 }

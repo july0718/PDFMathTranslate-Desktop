@@ -20,7 +20,10 @@ public sealed partial class DynamicProviderFieldViewModel : ObservableObject
     public string? Description { get; }
 
     [ObservableProperty] private string _value = string.Empty;
-    [ObservableProperty] private string _maskedSavedDisplay = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMaskedSaved))]
+    private string _maskedSavedDisplay = string.Empty;
 
     public bool IsNonSecret => !IsSecret;
     public bool HasMaskedSaved => !string.IsNullOrEmpty(MaskedSavedDisplay);
@@ -39,6 +42,20 @@ public sealed partial class DynamicProviderFieldViewModel : ObservableObject
     }
 }
 
+public sealed partial class SelectableSecretImportItem : ObservableObject
+{
+    public string FieldName { get; }
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public SelectableSecretImportItem(string fieldName, bool isSelected = false)
+    {
+        FieldName = fieldName;
+        _isSelected = isSelected;
+    }
+}
+
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly SettingsService _settingsService;
@@ -47,11 +64,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly LocalizationService _localization;
     private readonly TranslateViewModel _translateViewModel;
     private readonly ShellContext _shellContext;
+    private bool _suppressSelectionReload;
+    private bool _suppressSchemaReset;
+    private string? _lastPreviewExpandedPath;
 
     public ObservableCollection<ProviderEntrySchema> AvailableProviders { get; } = new();
     public ObservableCollection<DynamicProviderFieldViewModel> DynamicFields { get; } = new();
     public ObservableCollection<ProviderProfile> SavedProfiles { get; } = new();
-    public ObservableCollection<string> ImportedSecretNames { get; } = new();
+    public ObservableCollection<SelectableSecretImportItem> ImportedSecrets { get; } = new();
+
+    public bool HasImportedSecrets => ImportedSecrets.Count > 0;
+    public bool IsEditingExistingProfile => EditingProfileId.HasValue;
+    public string ProviderFormHeading => EditingProfileId.HasValue
+        ? "선택한 서비스 프로필 편집 (엔진 describe 기반)"
+        : "새 서비스 프로필 추가 (엔진 describe 기반)";
 
     public IReadOnlyList<string> UiLanguages { get; } = new[] { "ko", "en" };
     public IReadOnlyList<RateLimitMode> RateLimitModes { get; } = new[]
@@ -74,9 +100,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int _maxConcurrentJobs = 1;
 
     // Provider dynamic form
+    [ObservableProperty] private ProviderProfile? _selectedSavedProfile;
     [ObservableProperty] private ProviderEntrySchema? _selectedSchemaProvider;
     [ObservableProperty] private string _profileDisplayName = string.Empty;
-    [ObservableProperty] private Guid? _editingProfileId;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEditingExistingProfile))]
+    [NotifyPropertyChangedFor(nameof(ProviderFormHeading))]
+    private Guid? _editingProfileId;
+
     [ObservableProperty] private bool _showExternalCommandWarning;
     [ObservableProperty] private ProviderProfile? _selectedTermProfile;
     [ObservableProperty] private int? _termQps;
@@ -94,7 +126,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     // Legacy config.v3.toml read-only import (bridge --mode import-config ONLY, zero C# TOML parser)
     [ObservableProperty] private string _legacyConfigPath = string.Empty;
     [ObservableProperty] private string _importPreviewSummary = string.Empty;
-    [ObservableProperty] private bool _consentImportSecrets;
     [ObservableProperty] private bool _hasImportPreview;
     [ObservableProperty] private string _importPlaintextNotice = string.Empty;
 
@@ -113,7 +144,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         ITranslationBackend? backend,
         LocalizationService localization,
         TranslateViewModel translateViewModel,
-        ShellContext shellContext)
+        ShellContext shellContext,
+        bool autoDetectLegacyConfig = true)
     {
         _settingsService = settingsService;
         _catalogService = catalogService;
@@ -125,12 +157,38 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadFromCurrentSettings();
         RecalculateRateLimit();
         DetectOfflineAssets();
+
+        if (autoDetectLegacyConfig && string.IsNullOrWhiteSpace(LegacyConfigPath))
+        {
+            string defaultLegacy = GetDefaultLegacyConfigPath();
+            if (File.Exists(defaultLegacy))
+            {
+                LegacyConfigPath = defaultLegacy;
+            }
+        }
+    }
+
+    public static string GetDefaultLegacyConfigPath()
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "pdf2zh", "config.v3.toml");
+
+    public static string ExpandConfigPath(string? rawPath)
+        => string.IsNullOrWhiteSpace(rawPath) ? string.Empty : Environment.ExpandEnvironmentVariables(rawPath.Trim());
+
+    partial void OnSelectedSavedProfileChanged(ProviderProfile? value)
+    {
+        if (_suppressSelectionReload) return;
+        if (value is not null)
+        {
+            _ = LoadProfileIntoFormAsync(value);
+        }
     }
 
     partial void OnSelectedSchemaProviderChanged(ProviderEntrySchema? value)
     {
-        DynamicFields.Clear();
         ShowExternalCommandWarning = ProviderCatalogService.RequiresExternalCommandWarning(value?.EngineType);
+        if (_suppressSchemaReset) return;
+
+        DynamicFields.Clear();
         if (value is null) return;
 
         if (EditingProfileId is null)
@@ -140,6 +198,80 @@ public sealed partial class SettingsViewModel : ObservableObject
         foreach (ProviderFieldSchema field in value.Fields)
         {
             DynamicFields.Add(new DynamicProviderFieldViewModel(field));
+        }
+    }
+
+    [RelayCommand]
+    public void StartNewProfile()
+    {
+        ClearError();
+        _suppressSelectionReload = true;
+        try
+        {
+            SelectedSavedProfile = null;
+        }
+        finally
+        {
+            _suppressSelectionReload = false;
+        }
+
+        EditingProfileId = null;
+        DynamicFields.Clear();
+        if (SelectedSchemaProvider is not null)
+        {
+            ProfileDisplayName = SelectedSchemaProvider.DisplayName;
+            foreach (ProviderFieldSchema field in SelectedSchemaProvider.Fields)
+            {
+                DynamicFields.Add(new DynamicProviderFieldViewModel(field));
+            }
+        }
+        else
+        {
+            ProfileDisplayName = string.Empty;
+        }
+    }
+
+    public async Task LoadProfileIntoFormAsync(ProviderProfile? profile)
+    {
+        if (profile is null) return;
+
+        ProviderEntrySchema? schema = AvailableProviders.FirstOrDefault(p =>
+            string.Equals(p.EngineType, profile.EngineType, StringComparison.OrdinalIgnoreCase));
+
+        EditingProfileId = profile.Id;
+        ProfileDisplayName = profile.DisplayName;
+
+        if (schema is null)
+        {
+            return;
+        }
+
+        _suppressSchemaReset = true;
+        try
+        {
+            SelectedSchemaProvider = schema;
+        }
+        finally
+        {
+            _suppressSchemaReset = false;
+        }
+
+        DynamicFields.Clear();
+        foreach (ProviderFieldSchema field in schema.Fields)
+        {
+            var vm = new DynamicProviderFieldViewModel(field);
+            if (!field.IsSecret && profile.Fields.TryGetValue(field.Name, out JsonElement savedVal) && savedVal.ValueKind != JsonValueKind.Null)
+            {
+                vm.Value = savedVal.ValueKind == JsonValueKind.String
+                    ? (savedVal.GetString() ?? string.Empty)
+                    : savedVal.GetRawText();
+            }
+            else if (field.IsSecret)
+            {
+                vm.Value = string.Empty;
+                vm.MaskedSavedDisplay = await _catalogService.GetMaskedSecretDisplayAsync(profile, field.Name);
+            }
+            DynamicFields.Add(vm);
         }
     }
 
@@ -167,8 +299,28 @@ public sealed partial class SettingsViewModel : ObservableObject
         TermQps = cur.Translation.TermQps;
         TermPoolMaxWorkers = cur.Translation.TermPoolMaxWorkers;
 
-        SavedProfiles.Clear();
-        foreach (ProviderProfile p in cur.Providers) SavedProfiles.Add(p);
+        Guid? keepSelectedId = EditingProfileId ?? SelectedSavedProfile?.Id;
+
+        _suppressSelectionReload = true;
+        try
+        {
+            SavedProfiles.Clear();
+            foreach (ProviderProfile p in cur.Providers) SavedProfiles.Add(p);
+
+            if (keepSelectedId.HasValue)
+            {
+                SelectedSavedProfile = SavedProfiles.FirstOrDefault(p => p.Id == keepSelectedId.Value);
+            }
+            else
+            {
+                SelectedSavedProfile = null;
+            }
+        }
+        finally
+        {
+            _suppressSelectionReload = false;
+        }
+
         SelectedTermProfile = cur.Translation.TermProviderProfileId is Guid tid
             ? SavedProfiles.FirstOrDefault(p => p.Id == tid)
             : null;
@@ -181,15 +333,52 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             ProviderSchema schema = await _catalogService.GetSchemaAsync(forceRefresh: false);
-            AvailableProviders.Clear();
-            foreach (ProviderEntrySchema p in schema.Providers)
+            _suppressSchemaReset = true;
+            try
             {
-                AvailableProviders.Add(p);
+                AvailableProviders.Clear();
+                foreach (ProviderEntrySchema p in schema.Providers)
+                {
+                    AvailableProviders.Add(p);
+                }
             }
-            if (SelectedSchemaProvider is null && AvailableProviders.Count > 0)
+            finally
+            {
+                _suppressSchemaReset = false;
+            }
+
+            // If a saved profile is currently selected (or the default profile matches the loaded schema),
+            // load it into the form so its DPAPI-backed masked secret display is restored immediately.
+            ProviderProfile? targetProfile = SelectedSavedProfile;
+            if (targetProfile is null && _settingsService.Current.Translation.DefaultProviderProfileId is Guid defId)
+            {
+                ProviderProfile? defProf = SavedProfiles.FirstOrDefault(p => p.Id == defId);
+                if (defProf is not null && AvailableProviders.Any(a =>
+                    string.Equals(a.EngineType, defProf.EngineType, StringComparison.OrdinalIgnoreCase)))
+                {
+                    targetProfile = defProf;
+                }
+            }
+
+            if (targetProfile is not null && AvailableProviders.Any(a =>
+                string.Equals(a.EngineType, targetProfile.EngineType, StringComparison.OrdinalIgnoreCase)))
+            {
+                _suppressSelectionReload = true;
+                try
+                {
+                    SelectedSavedProfile = targetProfile;
+                }
+                finally
+                {
+                    _suppressSelectionReload = false;
+                }
+                await LoadProfileIntoFormAsync(targetProfile);
+            }
+            else if (AvailableProviders.Count > 0)
             {
                 SelectedSchemaProvider = AvailableProviders[0];
             }
+
             StatusMessage = $"엔진 스키마 로드 완료: {AvailableProviders.Count}개 번역 서비스";
         }
         catch (Exception ex)
@@ -278,15 +467,17 @@ public sealed partial class SettingsViewModel : ObservableObject
             nonSecrets,
             newSecrets);
 
-        // Immediately clear plaintext secret inputs and show masked values
+        // Keep EditingProfileId & SelectedSavedProfile bound to the saved profile so the user sees
+        // the DPAPI-masked values immediately without DynamicFields being wiped.
+        EditingProfileId = saved.Id;
+        LoadFromCurrentSettings();
+
         foreach (DynamicProviderFieldViewModel f in DynamicFields.Where(x => x.IsSecret))
         {
             f.Value = string.Empty;
             f.MaskedSavedDisplay = await _catalogService.GetMaskedSecretDisplayAsync(saved, f.Name);
         }
 
-        EditingProfileId = null;
-        LoadFromCurrentSettings();
         StatusMessage = $"번역 서비스 프로필 '{saved.DisplayName}'을(를) 저장했습니다 (비밀값 DPAPI 암호화).";
     }
 
@@ -300,6 +491,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             SetError("기본 SiliconFlow Free 프로필은 삭제할 수 없습니다.");
             return;
+        }
+        if (EditingProfileId == profile.Id)
+        {
+            EditingProfileId = null;
         }
         LoadFromCurrentSettings();
         StatusMessage = $"프로필 '{profile.DisplayName}'을(를) 삭제했습니다.";
@@ -328,31 +523,40 @@ public sealed partial class SettingsViewModel : ObservableObject
         ClearError();
         HasImportPreview = false;
         ImportPlaintextNotice = string.Empty;
-        ImportedSecretNames.Clear();
+        ImportedSecrets.Clear();
+        OnPropertyChanged(nameof(HasImportedSecrets));
+        _lastPreviewExpandedPath = null;
 
         if (_backend is null)
         {
             SetError("엔진이 없어 config.v3.toml을 읽을 수 없습니다.");
             return;
         }
-        if (string.IsNullOrWhiteSpace(LegacyConfigPath) || !File.Exists(LegacyConfigPath))
+
+        string expandedPath = ExpandConfigPath(LegacyConfigPath);
+        if (string.IsNullOrWhiteSpace(expandedPath) || !File.Exists(expandedPath))
         {
-            SetError($"설정 파일을 찾을 수 없습니다: {LegacyConfigPath}");
+            SetError($"설정 파일을 찾을 수 없습니다: {expandedPath}");
             return;
         }
 
         try
         {
             // Step 1: Read non-secret fields + secret existence ONLY (includeSecrets = false)
-            LegacyConfigImport preview = await _backend.ImportLegacyConfigAsync(LegacyConfigPath, CancellationToken.None);
+            LegacyConfigImport preview = await _backend.ImportLegacyConfigAsync(expandedPath, CancellationToken.None);
             _lastPreview = preview;
-            foreach (string sk in preview.SecretFieldNames) ImportedSecretNames.Add(sk);
+            _lastPreviewExpandedPath = expandedPath;
+            foreach (string sk in preview.SecretFieldNames)
+            {
+                ImportedSecrets.Add(new SelectableSecretImportItem(sk, isSelected: false));
+            }
+            OnPropertyChanged(nameof(HasImportedSecrets));
 
             ImportPreviewSummary =
                 $"서비스: {preview.SelectedService ?? "(없음)"} | 언어: {preview.LangIn ?? "-"} → {preview.LangOut ?? "-"} | QPS: {preview.Qps?.ToString() ?? "-"} | " +
                 $"일반 필드 {preview.NonSecretFields.Count}개, 비밀 필드 {preview.SecretFieldNames.Count}개 감지됨 (원본 파일 미수정)";
             HasImportPreview = true;
-            StatusMessage = "미리보기 완료. 가져오기를 눌러 적용하세요.";
+            StatusMessage = "미리보기 완료. 가져올 비밀 키를 선택한 뒤 [가져오기 실행]을 눌러주세요.";
         }
         catch (Exception ex)
         {
@@ -364,7 +568,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task ExecuteLegacyConfigImportAsync()
     {
         ClearError();
-        if (_backend is null || _lastPreview is null || string.IsNullOrWhiteSpace(LegacyConfigPath))
+        string expandedPath = _lastPreviewExpandedPath ?? ExpandConfigPath(LegacyConfigPath);
+        if (_backend is null || _lastPreview is null || string.IsNullOrWhiteSpace(expandedPath))
         {
             SetError("먼저 [미리보기]를 실행해 주세요.");
             return;
@@ -372,10 +577,23 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
+            var selectedSecretFields = ImportedSecrets
+                .Where(item => item.IsSelected)
+                .Select(item => item.FieldName)
+                .ToHashSet(StringComparer.Ordinal);
+            bool anySecretSelected = selectedSecretFields.Count > 0;
+
             LegacyConfigImport imported = _lastPreview;
-            if (ConsentImportSecrets && _backend is PythonBridgeBackend pbb)
+            Dictionary<string, string>? filteredSecrets = null;
+            if (anySecretSelected)
             {
-                imported = await pbb.ImportLegacyConfigAsync(LegacyConfigPath, includeSecrets: true, CancellationToken.None);
+                imported = await _backend.ImportLegacyConfigAsync(expandedPath, includeSecrets: true, CancellationToken.None);
+                if (imported.ConsentedSecrets is not null)
+                {
+                    filteredSecrets = imported.ConsentedSecrets
+                        .Where(kv => selectedSecretFields.Contains(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(imported.SelectedService))
@@ -385,7 +603,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                     displayName: $"{imported.SelectedService} (가져옴)",
                     engineType: imported.SelectedService,
                     nonSecretFields: imported.NonSecretFields,
-                    newSecrets: ConsentImportSecrets ? imported.ConsentedSecrets : null);
+                    newSecrets: filteredSecrets);
             }
 
             await _settingsService.UpdateAsync(s => s with
@@ -400,13 +618,18 @@ public sealed partial class SettingsViewModel : ObservableObject
                 }
             }, CancellationToken.None);
 
-            // Discard in-memory reference immediately
+            // Discard in-memory references immediately
             _lastPreview = null;
-            ConsentImportSecrets = false;
+            _lastPreviewExpandedPath = null;
+            ImportedSecrets.Clear();
+            OnPropertyChanged(nameof(HasImportedSecrets));
+            HasImportPreview = false;
             LoadFromCurrentSettings();
 
             ImportPlaintextNotice = "원본 config.v3.toml 파일은 수정하지 않았으며, 원본 파일에 API 키가 평문으로 남아 있을 수 있습니다. 필요 시 직접 정리하세요.";
-            StatusMessage = "기존 설정 가져오기를 완료했습니다 (원본 파일 무변경).";
+            StatusMessage = filteredSecrets is { Count: > 0 }
+                ? $"기존 설정 가져오기를 완료했습니다 (선택한 비밀 키 {filteredSecrets.Count}개 DPAPI 저장, 원본 파일 무변경)."
+                : "기존 설정 가져오기를 완료했습니다 (비밀 키 미포함, 원본 파일 무변경).";
         }
         catch (Exception ex)
         {

@@ -56,14 +56,24 @@
                               BorderThickness="0">
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Margin="0,4">
-                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock FontSize="11" Opacity="0.75">
-                                        <Run Text="{Binding EntryCount}" />
-                                        <Run Text="개 항목 · " />
-                                        <Run Text="{Binding FilePath}" />
-                                    </TextBlock>
-                                </StackPanel>
+                                <DockPanel Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right"
+                                              Content="기본"
+                                              ToolTip="번역 화면에서 기본으로 선택"
+                                              IsChecked="{Binding EnabledByDefault, Mode=OneWay}"
+                                              Command="{Binding DataContext.ToggleDefaultEnabledCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                              CommandParameter="{Binding}"
+                                              VerticalAlignment="Center"
+                                              Margin="6,0,0,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Medium" />
+                                        <TextBlock FontSize="11" Opacity="0.75" TextTrimming="CharacterEllipsis">
+                                            <Run Text="{Binding EntryCount, Mode=OneWay}" />
+                                            <Run Text="개 항목 · " />
+                                            <Run Text="{Binding FilePath, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DockPanel>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
@@ -85,7 +95,11 @@
 
                     <DockPanel Grid.Row="0" Margin="0,0,0,10">
                         <TextBlock Text="이름:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ui:TextBox Width="200" Text="{Binding GlossaryNameInput, UpdateSourceTrigger=PropertyChanged}" />
+                        <ui:TextBox Width="180" Text="{Binding GlossaryNameInput, UpdateSourceTrigger=PropertyChanged}" />
+                        <CheckBox Content="기본 활성화"
+                                  IsChecked="{Binding EnabledByDefaultInput}"
+                                  VerticalAlignment="Center"
+                                  Margin="10,0,0,0" />
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <ui:Button Content="항목 추가"
                                        Margin="0,0,6,0"

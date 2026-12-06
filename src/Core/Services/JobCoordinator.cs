@@ -53,6 +53,7 @@ public sealed class JobCoordinator : IAsyncDisposable
     private readonly Action<IReadOnlyList<TranslationJobSnapshot>>? _activityCallback;
     private readonly Func<Guid, ProviderProfile?>? _providerProfileResolver;
     private readonly Action<string>? _diagnosticLog;
+    private readonly Func<string?, string>? _errorRedactor;
 
     private readonly object _stateGate = new();
     private readonly Dictionary<string, ManagedJob> _jobs = new(StringComparer.Ordinal);
@@ -87,7 +88,8 @@ public sealed class JobCoordinator : IAsyncDisposable
         Action<IReadOnlyList<TranslationJobSnapshot>>? activityCallback = null,
         bool startPaused = false,
         Func<Guid, ProviderProfile?>? providerProfileResolver = null,
-        Action<string>? diagnosticLog = null)
+        Action<string>? diagnosticLog = null,
+        Func<string?, string>? errorRedactor = null)
     {
         _jobStore = jobStore;
         _secretStore = secretStore;
@@ -101,6 +103,7 @@ public sealed class JobCoordinator : IAsyncDisposable
         _isPaused = startPaused;
         _providerProfileResolver = providerProfileResolver;
         _diagnosticLog = diagnosticLog;
+        _errorRedactor = errorRedactor;
 
         _schedulerTask = Task.Run(SchedulerLoopAsync);
     }
@@ -660,16 +663,17 @@ public sealed class JobCoordinator : IAsyncDisposable
                 catch (Exception ex)
                 {
                     TransitionState(job, JobTrigger.FinalizeFailed, out _);
+                    string safeDetail = RedactErrorDetail(ex.Message);
                     lock (_stateGate)
                     {
                         job.Snapshot = job.Snapshot with
                         {
                             FinishedAt = _clock.UtcNow,
-                            Error = new TranslationError(ErrorCode.OutputMoveFailed, "Error.OutputMoveFailed", ex.GetType().Name, ex.Message, true)
+                            Error = new TranslationError(ErrorCode.OutputMoveFailed, "Error.OutputMoveFailed", ex.GetType().Name, safeDetail, true)
                         };
                     }
                     await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
-                    _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Finalizing failed: {ex.Message}");
+                    _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Finalizing failed: {safeDetail}");
                     NotifyChanged(job.Snapshot);
                 }
             }
@@ -687,7 +691,8 @@ public sealed class JobCoordinator : IAsyncDisposable
             else
             {
                 TransitionState(job, JobTrigger.ErrorOccurred, out _);
-                TranslationError finalErr = error ?? new TranslationError(ErrorCode.BridgeCrashed, "Error.BridgeCrashed", null, "Bridge exited without result.", true);
+                TranslationError rawErr = error ?? new TranslationError(ErrorCode.BridgeCrashed, "Error.BridgeCrashed", null, "Bridge exited without result.", true);
+                TranslationError finalErr = rawErr with { Detail = RedactErrorDetail(rawErr.Detail) };
                 lock (_stateGate)
                 {
                     job.Snapshot = job.Snapshot with
@@ -704,17 +709,18 @@ public sealed class JobCoordinator : IAsyncDisposable
         catch (Exception ex)
         {
             TransitionState(job, JobTrigger.ErrorOccurred, out _);
+            string safeExMsg = RedactErrorDetail(ex.Message);
             lock (_stateGate)
             {
                 job.ActiveSession = null;
                 job.Snapshot = job.Snapshot with
                 {
                     FinishedAt = _clock.UtcNow,
-                    Error = new TranslationError(ErrorCode.Unexpected, "Error.Unexpected", ex.GetType().Name, ex.Message, true)
+                    Error = new TranslationError(ErrorCode.Unexpected, "Error.Unexpected", ex.GetType().Name, safeExMsg, true)
                 };
             }
             await _jobStore.UpsertAsync(job.Snapshot, job.OptionsJson, CancellationToken.None).ConfigureAwait(false);
-            _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Unhandled job exception: {ex.Message}");
+            _eventLog.LogJobEvent(jobId, jobRoot, "Error", $"Unhandled job exception: {safeExMsg}");
             NotifyChanged(job.Snapshot);
         }
         finally
@@ -796,6 +802,9 @@ public sealed class JobCoordinator : IAsyncDisposable
             return false;
         }
     }
+
+    private string RedactErrorDetail(string? detail)
+        => _errorRedactor is not null ? _errorRedactor(detail) : (detail ?? string.Empty);
 
     private void NotifyChanged(TranslationJobSnapshot snapshot) => JobChanged?.Invoke(snapshot);
 

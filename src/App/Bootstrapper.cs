@@ -90,7 +90,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<DocumentService>();
         builder.Services.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore(userDataRoot));
         builder.Services.AddSingleton<ISecretStore>(_ => new DpapiSecretStore(userDataRoot));
-        builder.Services.AddSingleton<IJobStore>(_ => new SqliteJobStore(userDataRoot));
+        builder.Services.AddSingleton<IJobStore>(_ => new SqliteJobStore(userDataRoot, redactor));
         builder.Services.AddSingleton<IJobEventLog, RedactedJobEventLog>();
         builder.Services.AddSingleton(_ => new ActivityRegistry(installRoot, userDataRoot));
         builder.Services.AddSingleton<IActivityGate>(_ => new ActivityGate(installRoot, userDataRoot));
@@ -147,7 +147,8 @@ public sealed class Bootstrapper : IAsyncDisposable
                     }
                 },
                 providerProfileResolver: id => sp.GetRequiredService<SettingsService>().Current.Providers.FirstOrDefault(p => p.Id == id),
-                diagnosticLog: msg => sp.GetRequiredService<ILogger<JobCoordinator>>().LogInformation("{Message}", msg));
+                diagnosticLog: msg => sp.GetRequiredService<ILogger<JobCoordinator>>().LogInformation("{Message}", msg),
+                errorRedactor: redactor.Redact);
         });
 
         builder.Services.AddSingleton(sp =>
@@ -186,7 +187,7 @@ public sealed class Bootstrapper : IAsyncDisposable
             sp.GetRequiredService<IUiRefreshTimer>(),
             jobsWorkRoot));
         builder.Services.AddSingleton<HistoryViewModel>();
-        builder.Services.AddSingleton(_ => new GlossaryService(userDataRoot));
+        builder.Services.AddSingleton(sp => new GlossaryService(userDataRoot, sp.GetRequiredService<SettingsService>()));
         builder.Services.AddSingleton<GlossaryViewModel>();
         builder.Services.AddSingleton(sp => new ProviderCatalogService(
             userDataRoot,

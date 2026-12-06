@@ -47,6 +47,16 @@ public partial class MainWindow : FluentWindow
         RootNavigation.Navigate(typeof(QueuePage));
     }
 
+    public void NavigateToSettings()
+    {
+        RootNavigation.Navigate(typeof(SettingsPage));
+    }
+
+    public void NavigateToGlossary()
+    {
+        RootNavigation.Navigate(typeof(GlossaryPage));
+    }
+
     public void NavigateToViewer(string? sourcePath, string? monoPath, string? dualPath)
     {
         _viewerViewModel.LoadFromTranslation(sourcePath, monoPath, dualPath);

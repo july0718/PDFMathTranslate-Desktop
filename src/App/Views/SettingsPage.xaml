@@ -74,8 +74,18 @@
                     <!-- Saved profiles -->
                     <Border Grid.Column="0" Padding="10" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource ControlElevationBorderBrush}">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Top" Text="저장된 프로필" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <ListView ItemsSource="{Binding SavedProfiles}" BorderThickness="0">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <TextBlock Text="저장된 프로필" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <ui:Button DockPanel.Dock="Right"
+                                           Content="새 프로필"
+                                           Appearance="Secondary"
+                                           FontSize="12"
+                                           Padding="8,3"
+                                           Command="{Binding StartNewProfileCommand}" />
+                            </DockPanel>
+                            <ListView ItemsSource="{Binding SavedProfiles}"
+                                      SelectedItem="{Binding SelectedSavedProfile}"
+                                      BorderThickness="0">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel Margin="0,4">
@@ -99,7 +109,7 @@
                     <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="새 서비스 프로필 추가 (엔진 describe 기반)" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding ProviderFormHeading}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <ui:Button DockPanel.Dock="Right" Content="서비스 목록 새로고침" Appearance="Secondary" Command="{Binding LoadProviderCatalogCommand}" />
                             </DockPanel>
 
@@ -211,7 +221,7 @@
                     <DockPanel Margin="0,0,0,10">
                         <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="파일 선택" Click="OnBrowseLegacyConfigClick" />
                         <ui:TextBox Text="{Binding LegacyConfigPath, UpdateSourceTrigger=PropertyChanged}"
-                                    PlaceholderText="config.v3.toml 경로 선택" />
+                                    PlaceholderText="예: %USERPROFILE%\.config\pdf2zh\config.v3.toml" />
                     </DockPanel>
 
                     <ui:Button Content="미리보기 (비밀값 미읽기)"
@@ -227,9 +237,22 @@
                             Visibility="{Binding HasImportPreview, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="{Binding ImportPreviewSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
-                            <CheckBox Content="감지된 비밀 키(API 키 등)도 함께 가져와 DPAPI에 암호화 저장 (명시적 동의)"
-                                      IsChecked="{Binding ConsentImportSecrets}"
-                                      Margin="0,0,0,10" />
+                            <StackPanel Visibility="{Binding HasImportedSecrets, Converter={StaticResource BoolToVis}}"
+                                        Margin="0,0,0,10">
+                                <TextBlock Text="가져올 비밀 키 개별 선택 (체크한 항목만 DPAPI 암호화 저장):"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,4" />
+                                <ItemsControl ItemsSource="{Binding ImportedSecrets}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Content="{Binding FieldName}"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      Margin="0,2" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                             <ui:Button Content="가져오기 실행"
                                        Appearance="Primary"
                                        Command="{Binding ExecuteLegacyConfigImportCommand}" />

@@ -38,6 +38,22 @@ public partial class TranslatePage : Page
         }
     }
 
+    private void OnNavigateToSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow main)
+        {
+            main.NavigateToSettings();
+        }
+    }
+
+    private void OnNavigateToGlossaryClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow main)
+        {
+            main.NavigateToGlossary();
+        }
+    }
+
     private async void OnAddFilesClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog

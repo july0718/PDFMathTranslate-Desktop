@@ -36,4 +36,28 @@ public sealed class LogRedactorTests
         Assert.Contains("<USER>", redacted, StringComparison.Ordinal);
         Assert.Contains("[REDACTED]", redacted, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void UT_SEC_01_Redact_MasksPartialOpenAiKeys_AndWindowsUserPathsEvenWithOverride()
+    {
+        // Even when bridge HomeDirectoryOverride points to a nested .devenv\home folder,
+        // arbitrary C:\Users\<name> paths (forward/backslash/JSON-escaped) and partial sk- keys must be masked.
+        var redactor = new LogRedactor(@"C:\Users\devuser\Desktop\repo\.devenv\home");
+        string raw =
+            "Incorrect API key provided: sk-inva*****test. " +
+            "Also sk-proj-ab12***99 and sk-1234567890abcdef. " +
+            @"Traceback File ""C:\Users\devuser\Desktop\repo\file.py"" and C:/Users/otheruser/docs/a.pdf " +
+            @"and json ""C:\\Users\\devuser\\AppData\\Local\\test""";
+
+        string redacted = redactor.Redact(raw);
+
+        Assert.DoesNotContain("sk-inva", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("sk-proj-ab12", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("sk-1234567890abcdef", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("sk-***", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain(@"C:\Users\devuser", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("C:/Users/otheruser", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(@"C:\\Users\\devuser", redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<USER>", redacted, StringComparison.Ordinal);
+    }
 }

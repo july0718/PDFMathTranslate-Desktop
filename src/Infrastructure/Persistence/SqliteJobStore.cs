@@ -2,28 +2,32 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PDFMathTranslate.Core.Abstractions;
 using PDFMathTranslate.Core.Domain;
+using PDFMathTranslate.Infrastructure.Logging;
 
 namespace PDFMathTranslate.Infrastructure.Persistence;
 
 /// <summary>
 /// SQLite job and history persistence (09_DATA_AND_SETTINGS.md §4).
-/// WAL mode, PRAGMA user_version = 1, transactional writes, and corrupt-DB backup + rebuild.
+/// WAL mode, PRAGMA user_version = 1, transactional writes, redacted error details,
+/// and corrupt-DB backup + rebuild.
 /// </summary>
 public sealed class SqliteJobStore : IJobStore
 {
     private readonly string _dbPath;
     private readonly string _connectionString;
+    private readonly LogRedactor _redactor;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public string DatabasePath => _dbPath;
     public bool LastInitRecoveredFromCorruption { get; private set; }
     public string? LastCorruptBackupPath { get; private set; }
 
-    public SqliteJobStore(string userDataRoot)
+    public SqliteJobStore(string userDataRoot, LogRedactor? redactor = null)
     {
         string dir = Path.GetFullPath(userDataRoot);
         Directory.CreateDirectory(dir);
         _dbPath = Path.Combine(dir, "jobs.db");
+        _redactor = redactor ?? new LogRedactor();
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _dbPath,
@@ -144,7 +148,8 @@ public sealed class SqliteJobStore : IJobStore
                 cmd.Parameters.AddWithValue("$progress_stage", (object?)job.ProgressStage ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$error_code", (object?)job.Error?.Code.ToString() ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$error_message", (object?)job.Error?.MessageKey ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$error_detail", (object?)job.Error?.Detail ?? DBNull.Value);
+                string? safeErrorDetail = job.Error?.Detail is not null ? _redactor.Redact(job.Error.Detail) : null;
+                cmd.Parameters.AddWithValue("$error_detail", (object?)safeErrorDetail ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$token_usage_json",
                     job.Result?.TokenUsage is not null ? JsonSerializer.Serialize(job.Result.TokenUsage) : DBNull.Value);
                 cmd.Parameters.AddWithValue("$total_seconds", (object?)job.Result?.TotalSeconds ?? DBNull.Value);

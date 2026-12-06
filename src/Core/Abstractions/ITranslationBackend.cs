@@ -12,6 +12,8 @@ public interface ITranslationBackend
     Task<EngineHealthStatus> CheckHealthAsync(CancellationToken ct);
     Task<ProviderSchema> DescribeProvidersAsync(CancellationToken ct);
     Task<LegacyConfigImport> ImportLegacyConfigAsync(string tomlPath, CancellationToken ct);
+    Task<LegacyConfigImport> ImportLegacyConfigAsync(string tomlPath, bool includeSecrets, CancellationToken ct)
+        => ImportLegacyConfigAsync(tomlPath, ct);
     Task<ITranslationSession> StartTranslationAsync(TranslationRequest request, CancellationToken ct);
 }
 

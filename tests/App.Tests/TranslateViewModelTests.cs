@@ -92,7 +92,7 @@ public sealed class TranslateViewModelTests
         }
     }
 
-    private static (TranslateViewModel Vm, FakeBackend Backend, InMemorySecretStore Secrets, string TempDir) CreateSut(bool withBackend = true)
+    private static (TranslateViewModel Vm, FakeBackend Backend, SettingsService Settings, InMemorySecretStore Secrets, string TempDir) CreateSut(bool withBackend = true)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-utvm01-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -110,14 +110,14 @@ public sealed class TranslateViewModelTests
             (res, outDir, _) => new[] { res.MonoPath ?? "", res.DualPath ?? "" }.Where(s => !string.IsNullOrEmpty(s)).ToList(),
             shell,
             Path.Combine(tempDir, "jobs"));
-        return (vm, backend, secrets, tempDir);
+        return (vm, backend, settingsService, secrets, tempDir);
     }
 
     [Fact]
-    public async Task UT_VM_01_CanStartTranslation_GatesOnEngineDocumentsOptionsAndApiKey()
+    public async Task UT_VM_01_CanStartTranslation_GatesOnEngineDocumentsOptionsAndProfile()
     {
-        var (vmNoEngine, _, _, temp1) = CreateSut(withBackend: false);
-        var (vm, _, _, temp2) = CreateSut(withBackend: true);
+        var (vmNoEngine, _, _, _, temp1) = CreateSut(withBackend: false);
+        var (vm, _, settings, _, temp2) = CreateSut(withBackend: true);
         try
         {
             Assert.False(vmNoEngine.IsEngineAvailable);
@@ -126,6 +126,10 @@ public sealed class TranslateViewModelTests
 
             // No documents yet
             Assert.False(vm.StartTranslationCommand.CanExecute(null));
+
+            // Default profile from SettingsService is SiliconFlow Free
+            Assert.Single(vm.SavedProfiles);
+            Assert.Equal("SiliconFlowFree", vm.SelectedSavedProfile?.EngineType);
 
             await vm.AddFilesAsync(new[] { Path.Combine(temp2, "sample.pdf") });
             Assert.Single(vm.Documents);
@@ -138,13 +142,23 @@ public sealed class TranslateViewModelTests
             vm.OutputMono = true;
             Assert.True(vm.StartTranslationCommand.CanExecute(null));
 
-            // Switch to OpenAI without key -> blocked
-            vm.SelectedProvider = vm.Providers.First(p => p.EngineType == "OpenAI");
+            // Clear selected profile -> blocked
+            ProviderProfile? prev = vm.SelectedSavedProfile;
+            vm.SelectedSavedProfile = null;
             Assert.False(vm.StartTranslationCommand.CanExecute(null));
-
-            // Provide key -> enabled
-            vm.ApiKeyInput = "sk-fake-vm-test-123456";
+            vm.SelectedSavedProfile = prev;
             Assert.True(vm.StartTranslationCommand.CanExecute(null));
+
+            // Adding a new profile in SettingsService updates TranslateViewModel.SavedProfiles
+            var openAiProfile = new ProviderProfile(
+                Guid.NewGuid(),
+                "My OpenAI",
+                "OpenAI",
+                new Dictionary<string, JsonElement>(),
+                new Dictionary<string, string> { ["openai_api_key"] = "profile/test/openai_api_key" });
+            await settings.UpdateAsync(s => s with { Providers = s.Providers.Append(openAiProfile).ToList() }, CancellationToken.None);
+            Assert.Equal(2, vm.SavedProfiles.Count);
+            Assert.Contains(vm.SavedProfiles, p => p.Id == openAiProfile.Id);
 
             // Swap languages
             vm.SwapLanguagesCommand.Execute(null);
@@ -159,14 +173,29 @@ public sealed class TranslateViewModelTests
     }
 
     [Fact]
-    public async Task UT_VM_01_StartTranslation_UpdatesStageProgress_AndPassesSecretViaStartSecretsOnly()
+    public async Task UT_VM_01_StartTranslation_UpdatesStageProgress_AndPassesProfileSecretViaStartSecretsOnly()
     {
-        var (vm, backend, secrets, tempDir) = CreateSut(withBackend: true);
+        var (vm, backend, settings, secrets, tempDir) = CreateSut(withBackend: true);
         try
         {
+            Guid profileId = Guid.NewGuid();
+            const string secretKey = "profile/utvm01/openai_api_key";
+            await secrets.SetAsync(secretKey, "sk-vm-secret-xyz9876", CancellationToken.None);
+
+            var openAiProfile = new ProviderProfile(
+                profileId,
+                "OpenAI Profile",
+                "OpenAI",
+                new Dictionary<string, JsonElement>
+                {
+                    ["openai_model"] = JsonDocument.Parse("\"gpt-4o-mini\"").RootElement.Clone()
+                },
+                new Dictionary<string, string> { ["openai_api_key"] = secretKey });
+
+            await settings.UpdateAsync(s => s with { Providers = s.Providers.Append(openAiProfile).ToList() }, CancellationToken.None);
+            vm.SelectedSavedProfile = vm.SavedProfiles.Single(p => p.Id == profileId);
+
             await vm.AddFilesAsync(new[] { Path.Combine(tempDir, "paper.pdf") });
-            vm.SelectedProvider = vm.Providers.First(p => p.EngineType == "OpenAI");
-            vm.ApiKeyInput = "sk-vm-secret-xyz9876";
 
             backend.NextEvents = new BackendEvent[]
             {
@@ -183,11 +212,9 @@ public sealed class TranslateViewModelTests
             Assert.False(vm.HasError);
             Assert.Equal(100.0, vm.ProgressOverall);
             Assert.Equal(2, vm.LastOutputPaths.Count);
-            Assert.Equal(string.Empty, vm.ApiKeyInput); // Cleared from UI input after DPAPI save
-            Assert.True(vm.HasSavedApiKey);
-            Assert.Equal("••••••••9876", vm.SavedApiKeyMask);
+            Assert.Equal(profileId, backend.LastRequest?.Provider.ProfileId);
+            Assert.Equal("OpenAI", backend.LastRequest?.Provider.EngineType);
             Assert.Equal("sk-vm-secret-xyz9876", backend.LastRequest?.Secrets?["openai_api_key"]);
-            Assert.Equal("sk-vm-secret-xyz9876", await secrets.GetAsync("provider/openai/openai_api_key", CancellationToken.None));
         }
         finally
         {

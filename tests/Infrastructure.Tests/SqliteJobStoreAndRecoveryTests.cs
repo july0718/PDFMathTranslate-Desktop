@@ -489,4 +489,60 @@ for i in range(1, 50000):
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task SqliteJobStore_RedactsUserHomePathsAndPartialApiKeysInErrorDetail()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-errredact-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var redactor = new LogRedactor(@"D:\isolated\home");
+            var store = new SqliteJobStore(tempDir, redactor);
+            await store.InitializeAsync(CancellationToken.None);
+
+            var snap = new TranslationJobSnapshot(
+                Id: "20261206-150000-red01",
+                Attempt: 1,
+                ParentId: null,
+                State: JobState.Failed,
+                Priority: 0,
+                InputPath: Path.Combine(tempDir, "in.pdf"),
+                InputSize: 512,
+                InputModifiedUtc: DateTimeOffset.UtcNow,
+                InputPageCount: 1,
+                OutputFolder: tempDir,
+                EngineTag: "v2.10.2",
+                ProviderProfileId: SettingsService.DefaultSiliconFlowProfileId,
+                ProviderEngineType: "OpenAI",
+                ProviderDisplayName: "OpenAI",
+                EnqueuedAt: DateTimeOffset.UtcNow,
+                StartedAt: DateTimeOffset.UtcNow,
+                FinishedAt: DateTimeOffset.UtcNow,
+                ProgressOverall: 10.0,
+                ProgressStage: "Translate",
+                Error: new TranslationError(
+                    ErrorCode.AuthFailed,
+                    "Error.AuthFailed",
+                    "AuthenticationError",
+                    @"Incorrect API key provided: sk-xxxx*****1234 in C:\Users\demoUser\Desktop\doc.pdf and D:\isolated\home\cache",
+                    Retryable: false),
+                Result: null);
+
+            await store.UpsertAsync(snap, "{}", CancellationToken.None);
+
+            TranslationJobSnapshot? loaded = await store.GetByIdAsync(snap.Id, CancellationToken.None);
+            Assert.NotNull(loaded?.Error);
+            string detail = loaded!.Error!.Detail;
+            Assert.DoesNotContain("sk-xxxx*****1234", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain(@"C:\Users\demoUser", detail, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(@"D:\isolated\home", detail, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("sk-***", detail, StringComparison.Ordinal);
+            Assert.Contains("<USER>", detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }
