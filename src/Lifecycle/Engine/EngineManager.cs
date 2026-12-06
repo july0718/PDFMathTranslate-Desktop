@@ -101,7 +101,7 @@ public sealed class UpdateCheckResult
 
 public sealed class EngineManager
 {
-    public const string DefaultAppVersion = "1.3.0";
+    public const string DefaultAppVersion = "2.0.0";
     public const string DefaultDesktopRepo = "july0718/PDFMathTranslate-Desktop";
     public const string DefaultEngineRepo = "PDFMathTranslate-next/PDFMathTranslate-next";
     public const string DefaultStableTag = "v2.10.2";

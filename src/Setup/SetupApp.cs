@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 internal static class SetupProgram
 {
-    internal const string AppVersion = "1.3.0";
+    internal const string AppVersion = "2.0.0";
 
     [STAThread]
     internal static int Main(string[] args)
@@ -117,6 +117,8 @@ internal static class SetupProgram
         if (!string.IsNullOrWhiteSpace(sourcePath)) sb.Append(" -SourcePath \"").Append(sourcePath).Append("\"");
         if (autoDownload) sb.Append(" -AutoDownload");
         if (upgrade) sb.Append(" -Upgrade");
+        if (regSubKey == "SKIP") sb.Append(" -SkipRegistry");
+        else if (!string.IsNullOrWhiteSpace(regSubKey)) sb.Append(" -RegistrySubKey \"").Append(regSubKey).Append("\"");
 
         return RunHiddenPowerShell(winPs, sb.ToString(), payloadDir, installRoot, regSubKey, null);
     }
@@ -404,6 +406,8 @@ internal sealed class SetupWizardForm : Form
                 sb.Append(" -AutoDownload");
                 if (engineChoice == "Latest") sb.Append(" -EngineChannel Latest");
             }
+            if (regSubKey == "SKIP") sb.Append(" -SkipRegistry");
+            else if (!string.IsNullOrWhiteSpace(regSubKey)) sb.Append(" -RegistrySubKey \"").Append(regSubKey).Append("\"");
 
             int code = await Task.Run(() => SetupProgram.RunHiddenPowerShell(
                 winPs, sb.ToString(), payloadDir, installRoot, regSubKey,

@@ -91,18 +91,8 @@ jobs:
           if (-not (Test-Path $setup)) { throw "Missing Setup EXE: $setup" }
           $setupFvi = (Get-Item $setup).VersionInfo.FileVersion
           if ($setupFvi -ne "$ver.0") { throw "Setup EXE FileVersion ($setupFvi) != $ver.0" }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
-          try {
-            $names = @($z.Entries | ForEach-Object { $_.FullName })
-            foreach ($req in @('PDFMathTranslate-Desktop.exe','PDFMathTranslate-Updater.exe','engine-manifest.json','Install.ps1','Install.cmd','LICENSE')) {
-              if ($names -notcontains $req) { throw "Missing required file in release ZIP: $req" }
-            }
-            foreach ($n in $names) {
-              if ($n -like '*.pdf' -or $n -like '*.log' -or $n -like '*config.v3.toml*') { throw "Forbidden file in release ZIP: $n" }
-            }
-            Write-Host "Release artifacts audit passed (ZIP: $($names.Count) files, Setup EXE: v$setupFvi)."
-          } finally { $z.Dispose() }
+          .\scripts\Test-PackageRules.ps1 -ZipPath $zip -ExpectedVersion $ver
+          Write-Host "Release artifacts audit passed (Setup EXE: v$setupFvi)."
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4

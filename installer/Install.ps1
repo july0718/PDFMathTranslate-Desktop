@@ -27,7 +27,7 @@ $appFiles = @($launcher, $updater, $manifestName, 'Microsoft.Web.WebView2.Core.d
 $marker = 'desktop-install.json'
 
 # Built-in fallback defaults (overridden by engine-manifest.json when present)
-$appVersion = '1.3.0'
+$appVersion = '2.0.0'
 $engineRepo = 'PDFMathTranslate-next/PDFMathTranslate-next'
 $stableTag = 'v2.10.2'
 $stableBabelDoc = 'v0.7.1'

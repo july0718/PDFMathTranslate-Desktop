@@ -306,7 +306,7 @@ class MockDesktop {
 
             // 10. Full End-to-End Mock v1.2.0 -> v1.2.1 Self-Update with REAL PDFMathTranslate-Updater.exe!
             var staged121 = mgr.DownloadAndStageUpdate(rel, null, null, CancellationToken.None);
-            var updProc = mgr.LaunchUpdaterForStagedUpdate(staged121, 0, "--handshake-timeout 15");
+            var updProc = mgr.LaunchUpdaterForStagedUpdate(staged121, 0, "--handshake-timeout 15 --skip-registry");
             Assert(updProc.WaitForExit(30000) && updProc.ExitCode == 0, "mock v1.2.0 -> v1.2.1 Updater.exe succeeded with handshake");
 
             var newFvi = FileVersionInfo.GetVersionInfo(Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"));
@@ -332,7 +332,7 @@ class MockDesktop {
                 HasUpdate = true
             };
             var staged122 = mgr121.DownloadAndStageUpdate(badRel, null, null, CancellationToken.None);
-            var badUpdProc = mgr121.LaunchUpdaterForStagedUpdate(staged122, 0, "--handshake-timeout 8 --no-relaunch-on-rollback");
+            var badUpdProc = mgr121.LaunchUpdaterForStagedUpdate(staged122, 0, "--handshake-timeout 8 --no-relaunch-on-rollback --skip-registry");
             Assert(badUpdProc.WaitForExit(30000) && badUpdProc.ExitCode != 0, "broken v1.2.2 detected as failed");
             var afterRollbackFvi = FileVersionInfo.GetVersionInfo(Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"));
             Assert(UpdateCoordinator.CompareSemver(afterRollbackFvi.FileVersion, "1.2.1") == 0, "automatic rollback restored v1.2.1 Desktop.exe");

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$expectedVer = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
 $installerSrc = Join-Path $repoRoot 'installer\Install.ps1'
 $manifestSrc = Join-Path $repoRoot 'engine-manifest.json'
 $suite = Join-Path ([IO.Path]::GetTempPath()) ('pmt-install-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -115,7 +116,7 @@ try {
     if ([IO.File]::ReadAllText((Join-Path $v1Root 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\my-book.dual.pdf')) -ne 'keep-me') { throw 'v1.0.0 user output lost during migration' }
     if ([IO.File]::ReadAllText((Join-Path $v1Root 'logs\old.log')) -ne 'keep-log') { throw 'v1.0.0 logs lost during migration' }
     $migratedReceipt = [IO.File]::ReadAllText((Join-Path $v1Root 'desktop-install.json')) | ConvertFrom-Json
-    if ($migratedReceipt.format -ne 2 -or $migratedReceipt.appVersion -ne '1.3.0') { throw 'v1.0.0 receipt not upgraded to v1.3.0' }
+    if ($migratedReceipt.format -ne 2 -or $migratedReceipt.appVersion -ne $expectedVer) { throw "v1.0.0 receipt not upgraded to v$expectedVer" }
 
     # 7b. Existing v1.1.0 installation upgrade to v1.3.0 (-Upgrade) preserving versioned engine and user files
     $v11Root = Join-Path $suite 'legacy-v11'
@@ -131,7 +132,7 @@ try {
     if (-not [IO.File]::Exists((Join-Path $v11Root 'PDFMathTranslate-Updater.exe'))) { throw 'v1.1.0 upgrade missing Updater.exe' }
     if ([IO.File]::ReadAllText((Join-Path $v11Root 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v11-doc.dual.pdf')) -ne 'keep-v11') { throw 'v1.1.0 user output lost' }
     $v11Receipt = [IO.File]::ReadAllText((Join-Path $v11Root 'desktop-install.json')) | ConvertFrom-Json
-    if ($v11Receipt.appVersion -ne '1.3.0' -or $v11Receipt.previousAppVersion -ne '1.1.0') { throw 'v1.1.0 receipt not upgraded properly' }
+    if ($v11Receipt.appVersion -ne $expectedVer -or $v11Receipt.previousAppVersion -ne '1.1.0') { throw 'v1.1.0 receipt not upgraded properly' }
 
     # 8. Auto-download, Latest/Specific version selection, SHA-256 verification & failure handling via local mock HTTP API
     $port = 39642
