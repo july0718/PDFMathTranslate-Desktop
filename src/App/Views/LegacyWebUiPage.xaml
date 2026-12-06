@@ -1,0 +1,59 @@
+<Page x:Class="PDFMathTranslate.App.Views.LegacyWebUiPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="레거시 WebUI">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20" MaxWidth="780" HorizontalAlignment="Left">
+            <TextBlock Text="레거시 WebUI (원본 Gradio 화면)" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+            <ui:InfoBar Margin="0,0,0,10"
+                        Severity="Error"
+                        IsOpen="{Binding HasError}"
+                        Title="레거시 WebUI 오류"
+                        Message="{Binding ErrorMessage}" />
+
+            <Border Padding="14"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="네트워크 바인딩 및 설정 분리 안내" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding SecurityNoticeText}"
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12" />
+
+                    <CheckBox Content="위 안내(별도 설정 사용 및 같은 네트워크 접근 가능성)를 이해했으며 레거시 WebUI 실행에 동의합니다."
+                              IsChecked="{Binding ConsentAccepted, Mode=TwoWay}"
+                              Click="OnConsentCheckClick"
+                              Margin="0,0,0,12" />
+
+                    <TextBlock FontSize="13" Margin="0,0,0,12">
+                        <Run Text="연결 포트: " FontWeight="SemiBold" />
+                        <Run Text="{Binding LegacyPort, Mode=OneWay}" />
+                        <Run Text=" (" />
+                        <Run Text="{Binding ServerUrl, Mode=OneWay}" />
+                        <Run Text=")" />
+                    </TextBlock>
+
+                    <WrapPanel Orientation="Horizontal">
+                        <ui:Button Content="레거시 WebUI 창 열기"
+                                   Appearance="Primary"
+                                   Margin="0,0,8,6"
+                                   IsEnabled="{Binding CanOpenLegacyWebUi}"
+                                   Click="OnOpenLegacyWindowClick" />
+                        <ui:Button Content="레거시 서버 중지"
+                                   Appearance="Danger"
+                                   Margin="0,0,0,6"
+                                   IsEnabled="{Binding CanStopLegacyWebUi}"
+                                   Click="OnStopLegacyServerClick" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="ForestGreen" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

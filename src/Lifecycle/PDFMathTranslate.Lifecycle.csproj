@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
+    <AssemblyName>PDFMathTranslate.Lifecycle</AssemblyName>
+    <RootNamespace>PDFMathTranslate.Lifecycle</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- Suppress legacy HttpWebRequest obsolete warnings on net10.0-windows while preserving net48 behavior -->
+    <NoWarn Condition="'$(TargetFramework)' == 'net10.0-windows'">$(NoWarn);SYSLIB0014</NoWarn>
+  </PropertyGroup>
+
+  <!-- Zero NuGet packages permitted in Lifecycle (net48 single-file requirement; System.Text.Json is built into net10.0-windows). -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+</Project>

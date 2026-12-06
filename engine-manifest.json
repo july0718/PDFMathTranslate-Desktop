@@ -1,8 +1,30 @@
 {
-  "manifestVersion": 1,
-  "desktopAppVersion": "1.3.0",
+  "manifestVersion": 2,
+  "desktopAppVersion": "2.0.0",
   "desktopRepo": "july0718/PDFMathTranslate-Desktop",
   "engineRepo": "PDFMathTranslate-next/PDFMathTranslate-next",
+  "appPackage": {
+    "appDir": "app/2.0.0",
+    "entry": "PDFMathTranslate.App.exe"
+  },
+  "dotnetRuntime": {
+    "channel": "10.0",
+    "version": "10.0.15",
+    "packages": [
+      {
+        "name": "windowsdesktop-runtime-10.0.15-win-x64.zip",
+        "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.15/windowsdesktop-runtime-10.0.15-win-x64.zip",
+        "sha512": "d82ee2e70f0c1ee7af3a908a944541993782aa80a3fd2b2e02a3fdf27edc81c0ad946f14a3fe34bae295f1b7a23f5d35a466239726e4457bb200de0344e077c4",
+        "sizeBytes": 39170881
+      },
+      {
+        "name": "dotnet-runtime-10.0.15-win-x64.zip",
+        "url": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip",
+        "sha512": "06f0bedd59ae4ac722ada805a6d6bbf605bcdc790c71f59b7003878072902b5cde5dec8c40c0baa81192660d4748e9d79afdbdcb0c0ea9d6b821d0a044c4c6dd",
+        "sizeBytes": 36980907
+      }
+    ]
+  },
   "stableEngine": {
     "tag": "v2.10.2",
     "babelDocVersion": "v0.7.1",

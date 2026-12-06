@@ -2,6 +2,8 @@
 build/
 dist/
 vendor/
+bin/
+obj/
 *.exe
 *.dll
 *.pdb
@@ -21,6 +23,8 @@ config.v3.toml
 tests/out/
 tests/tmp/
 *.tmp
+__pycache__/
+*.pyc
 pmt-setup-*
 desktop-install.json
 desktop-ui-state.json
@@ -31,3 +35,6 @@ Thumbs.db
 .vs/
 .vscode/
 .idea/
+
+# Local-only AI handoff prompt (not published)
+docs/design/v2.0.0/phase0/NEON_HANDOFF_PROMPT.md

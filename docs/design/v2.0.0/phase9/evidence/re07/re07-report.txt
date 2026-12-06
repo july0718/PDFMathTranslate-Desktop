@@ -1,0 +1,28 @@
+23:46:58 === RE-07 Clean Windows Sandbox Fresh Install & Real Translation ===
+23:46:58 OS: Microsoft Windows NT 10.0.26100.0, 64-bit=True, User=WDAGUtilityAccount
+23:47:01 Pre-install check: WebView2=True (ver=158.0.4370.61), VC++x64=False (ver=), GlobalDotNet=False
+23:47:01 Downloading Setup.exe from https://github.com/july0718/PDFMathTranslate-Desktop-MigrationTest/releases/download/v2.0.0-rc.1 ...
+23:47:04 Setup.exe SHA-256 verified: ea1a025563be5590d83028b785ddd60fd6a79b6753d5d303be99a5578d7e1ac5 (9476096 bytes)
+23:47:04 Running Setup.exe --silent --auto-download --provision-runtime -> <USER>\AppData\Local\PDFMathTranslate-Desktop
+23:47:05   [t=0s] procs=[PDFMathTranslate-Desktop-Setup-v2.0.0-win64(8664), powershell(6900)] temp=[] scratch=[] instExists=False
+23:47:21   [t=16s] procs=[PDFMathTranslate-Desktop-Setup-v2.0.0-win64(8664), powershell(6900), powershell(8704)] temp=[pmt-download-592151f1aeac475099f60720157944f0=578.9MB, pmt-setup-payload-2412f60d=23.5MB] scratch=[pmt-setup-29e1d4c9f82e4c4d95fae1c54aad6b1d] instExists=False
+23:47:37   [t=33s] procs=[PDFMathTranslate-Desktop-Setup-v2.0.0-win64(8664), powershell(6900), powershell(8704)] temp=[pmt-download-592151f1aeac475099f60720157944f0=578.9MB, pmt-setup-payload-2412f60d=23.5MB] scratch=[] instExists=True
+23:47:39 Setup.exe exited with code 0 in 34.6s
+23:47:39 Install verification: format=3, appVersion=2.0.0, dotnet10=True, appExe=True, enginePy=True, hkcuVer=2.0.0, deskLnk=True, menuLnk=True
+23:47:39 Clean OS has no VC++ 2015-2022 x64 -> installing official vc_redist.x64.exe (documented upstream engine prereq)...
+23:51:45 vc_redist.x64.exe exit code: 0
+23:51:57 --probe-pages exit=0
+23:51:57 probe-pages:
+STATUS=OK
+APP_VERSION=2.0.0
+GLOSSARY_COUNT=0
+FINAL_PAGE=GlossaryPage
+VISITED=ViewerPage,GlossaryPage,QueuePage,HistoryPage,SettingsPage,EnginePage,MaintenancePage,LegacyWebUiPage,TranslatePage,ViewerPage,GlossaryPage
+23:51:57 Starting real 1-page English -> Korean bridge translation (SiliconFlowFree)...
+23:52:38   BRIDGE_RC=0 ELAPSED=39.6s PROGRESS=37 ERROR=None
+23:52:38   MONO=<USER>\Downloads\re07\trans-work\out\sample-re07.ko.mono.pdf EXISTS=True
+23:52:38   DUAL=<USER>\Downloads\re07\trans-work\out\sample-re07.ko.dual.pdf EXISTS=True
+23:52:38   VERIFY mono: bytes=177023, pages=1, hangul=True
+23:52:38   VERIFY dual: bytes=178174, pages=1, hangul=True
+23:52:38   RE07_TRANSLATION_PASS
+23:52:38 PASS [RE-07]: Clean Windows Sandbox fresh Setup.exe install + .NET 10.0.15 + v2.10.2 engine + --probe-pages + real Mono/Dual Korean translation SUCCEEDED!

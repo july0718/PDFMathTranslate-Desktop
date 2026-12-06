@@ -1,0 +1,107 @@
+<ui:FluentWindow x:Class="PDFMathTranslate.App.Views.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:views="clr-namespace:PDFMathTranslate.App.Views"
+                 Title="PDFMathTranslate Desktop"
+                 Width="1200"
+                 Height="760"
+                 MinWidth="900"
+                 MinHeight="600"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0"
+                     Title="PDFMathTranslate Desktop"
+                     ShowMaximize="True"
+                     ShowMinimize="True" />
+
+        <ui:NavigationView x:Name="RootNavigation"
+                           Grid.Row="1"
+                           PaneDisplayMode="Left"
+                           IsBackButtonVisible="Collapsed"
+                           IsPaneToggleVisible="True"
+                           OpenPaneLength="220">
+            <ui:NavigationView.MenuItems>
+                <ui:NavigationViewItem x:Name="NavTranslateItem"
+                                       Content="문서 번역"
+                                       TargetPageType="{x:Type views:TranslatePage}"
+                                       Icon="{ui:SymbolIcon Document24}" />
+                <ui:NavigationViewItem x:Name="NavQueueItem"
+                                       Content="작업 대기열"
+                                       TargetPageType="{x:Type views:QueuePage}"
+                                       Icon="{ui:SymbolIcon TaskListSquareLtr24}" />
+                <ui:NavigationViewItem x:Name="NavHistoryItem"
+                                       Content="번역 기록"
+                                       TargetPageType="{x:Type views:HistoryPage}"
+                                       Icon="{ui:SymbolIcon History24}" />
+                <ui:NavigationViewItem x:Name="NavViewerItem"
+                                       Content="PDF 뷰어"
+                                       TargetPageType="{x:Type views:ViewerPage}"
+                                       Icon="{ui:SymbolIcon DocumentPdf24}" />
+                <ui:NavigationViewItem x:Name="NavGlossaryItem"
+                                       Content="용어집"
+                                       TargetPageType="{x:Type views:GlossaryPage}"
+                                       Icon="{ui:SymbolIcon Book24}" />
+            </ui:NavigationView.MenuItems>
+            <ui:NavigationView.FooterMenuItems>
+                <ui:NavigationViewItem x:Name="NavSettingsItem"
+                                       Content="설정"
+                                       TargetPageType="{x:Type views:SettingsPage}"
+                                       Icon="{ui:SymbolIcon Settings24}" />
+                <ui:NavigationViewItem x:Name="NavEngineItem"
+                                       Content="번역 엔진"
+                                       TargetPageType="{x:Type views:EnginePage}"
+                                       Icon="{ui:SymbolIcon Cube24}" />
+                <ui:NavigationViewItem x:Name="NavMaintenanceItem"
+                                       Content="업데이트·유지보수"
+                                       TargetPageType="{x:Type views:MaintenancePage}"
+                                       Icon="{ui:SymbolIcon Wrench24}" />
+                <ui:NavigationViewItem x:Name="NavLegacyWebUiItem"
+                                       Content="레거시 WebUI"
+                                       TargetPageType="{x:Type views:LegacyWebUiPage}"
+                                       Icon="{ui:SymbolIcon Globe24}" />
+            </ui:NavigationView.FooterMenuItems>
+        </ui:NavigationView>
+
+        <ui:SnackbarPresenter x:Name="RootSnackbarPresenter"
+                              Grid.Row="1"
+                              Panel.ZIndex="100" />
+
+        <Border Grid.Row="2"
+                Padding="12,6"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding EngineStatusText}"
+                           FontSize="12"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Left"
+                           Margin="16,0,0,0"
+                           Text="{Binding ActiveJobSummaryText}"
+                           FontSize="12"
+                           Opacity="0.85"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Left"
+                           Margin="16,0,0,0"
+                           Text="{Binding LegacySessionBadgeText}"
+                           Foreground="DarkOrange"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Right"
+                           Text="{Binding AppVersionText}"
+                           FontSize="12"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

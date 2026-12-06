@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="AppTitle" xml:space="preserve"><value>PDFMathTranslate Desktop</value></data>
+  <data name="NavTranslate" xml:space="preserve"><value>Translate</value></data>
+  <data name="NavQueue" xml:space="preserve"><value>Queue</value></data>
+  <data name="NavHistory" xml:space="preserve"><value>History</value></data>
+  <data name="NavViewer" xml:space="preserve"><value>PDF Viewer</value></data>
+  <data name="NavGlossary" xml:space="preserve"><value>Glossary</value></data>
+  <data name="NavSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="NavEngine" xml:space="preserve"><value>Engine</value></data>
+  <data name="NavMaintenance" xml:space="preserve"><value>Updates &amp; Maintenance</value></data>
+  <data name="NavLegacyWebUi" xml:space="preserve"><value>Legacy WebUI</value></data>
+  <data name="EngineUnavailable" xml:space="preserve"><value>Engine not installed</value></data>
+  <data name="EngineReady" xml:space="preserve"><value>Engine ready</value></data>
+  <data name="DropHint" xml:space="preserve"><value>Drop PDF files here or click Add Files</value></data>
+  <data name="StartTranslation" xml:space="preserve"><value>Start Translation</value></data>
+  <data name="CancelTranslation" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PageCountUnknown" xml:space="preserve"><value>Unknown</value></data>
+</root>

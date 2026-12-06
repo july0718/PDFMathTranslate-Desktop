@@ -1,0 +1,86 @@
+<Page x:Class="PDFMathTranslate.App.Views.HistoryPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="번역 기록">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+            <TextBlock Text="번역 기록" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,4" />
+            <ui:TextBox Width="220"
+                        Margin="0,0,8,4"
+                        PlaceholderText="파일명·서비스·상태 검색"
+                        Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+            <ui:Button Content="새로고침" Margin="0,0,0,4" Appearance="Primary" Command="{Binding RefreshCommand}" />
+        </WrapPanel>
+
+        <ListView Grid.Row="1" ItemsSource="{Binding Items}" BorderThickness="0">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Border Margin="0,0,0,8"
+                            Padding="12"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                        <StackPanel>
+                            <TextBlock FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap">
+                                <Run Text="{Binding FileName}" />
+                                <Run Text="{Binding StateDisplay, StringFormat=  [{0}]}" />
+                            </TextBlock>
+                            <TextBlock FontSize="12" Opacity="0.75" TextWrapping="Wrap">
+                                <Run Text="{Binding FinishedAtDisplay}" />
+                                <Run Text=" · " />
+                                <Run Text="{Binding ProviderDisplayName}" />
+                            </TextBlock>
+                            <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <ui:Button Content="뷰어에서 열기"
+                                           Margin="0,0,6,4"
+                                           Appearance="Primary"
+                                           Visibility="{Binding CanOpenInViewer, Converter={StaticResource BoolToVis}}"
+                                           Click="OnOpenInViewerClick"
+                                           Tag="{Binding}" />
+                                <ui:Button Content="폴더 열기"
+                                           Margin="0,0,6,4"
+                                           Appearance="Secondary"
+                                           Click="OnOpenFolderClick"
+                                           Tag="{Binding OutputFolder}" />
+                                <ui:Button Content="기록 삭제"
+                                           Margin="0,0,0,4"
+                                           Appearance="Danger"
+                                           Command="{Binding DataContext.DeleteRecordCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                           CommandParameter="{Binding}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding ErrorSummary}"
+                                       FontSize="12"
+                                       Foreground="Firebrick"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,0"
+                                       Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                            <Expander Header="상세 보기"
+                                      IsExpanded="False"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding HasErrorDetail, Converter={StaticResource BoolToVis}}">
+                                <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                                    <TextBox Text="{Binding ErrorDetail, Mode=OneWay}"
+                                             IsReadOnly="True"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             FontSize="11"
+                                             FontFamily="Consolas"
+                                             TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</Page>

@@ -2,6 +2,36 @@
 
 All notable changes to **PDFMathTranslate Desktop** will be documented in this file.
 
+## [2.0.0] - 2026-12-06
+
+### Added
+- **Native Windows Desktop UI (WPF + WPF-UI on App-Local .NET 10.0.15):**
+  - Replaced the embedded Gradio web page with a native fluent desktop application (`app/2.0.0/PDFMathTranslate.App.exe`) launched via the compatible `net48` root stub (`PDFMathTranslate-Desktop.exe`).
+  - Automatic private `.NET 10.0.15` Windows Desktop Runtime provisioning (`dotnet\`) verified by SHA-512 pinned in `engine-manifest.json` (no global .NET installation or admin rights required).
+- **Direct Python Stdio Bridge (`backend/pmt_bridge/`):**
+  - Drives the official `pdf2zh-next` (`v2.10.2`) and `BabelDOC` (`v0.7.1`) engine directly over anonymous stdio pipes with `CREATE_NO_WINDOW` and `KILL_ON_JOB_CLOSE` Job Objects—no open TCP port (`0.0.0.0:7860`) in the default path, and never modifies `%USERPROFILE%\.config\pdf2zh\config.v3.toml`.
+  - Structured JSON Lines protocol (`selftest`, `describe`, `import-config`, `serve`), real-time progress streaming, graceful cancellation within 10 s, and deterministic error classification (`EngineErrorClassifier` / `error-patterns.json`).
+- **Multi-Document Queue, SQLite History & Crash Recovery (`userdata\jobs.db`):**
+  - Drag-and-drop multiple PDFs or folders, inspect PDF headers safely (`PdfInspector`), prioritize/pause/cancel/retry jobs, persist job history and glossary links in SQLite WAL mode, and recover interrupted jobs cleanly after unexpected termination.
+  - Cross-process `ActivityRegistry` (`EnsureIdle`) prevents concurrent updates, engine swaps, or uninstalls while translation jobs or a legacy WebUI session are active.
+- **Built-in PDF Viewer (`PDF.js 6.5.438` + WebView2):**
+  - Single-document and side-by-side comparison views with synchronized scrolling (100 ms debounce + recursion guard), full-text search, zoom presets, and instant Source/Mono/Dual switching.
+  - Strict virtual-host isolation (`https://pmt-viewer.local` / `https://pmt-doc.local/<128-bit-token>` with `Range` 206 streaming), tightened CSP, scripting disabled, external-link confirmation, and isolated viewer profile (`userdata\WebView2Viewer`).
+- **24-Provider Dynamic Configuration, DPAPI Secrets & Glossary Manager:**
+  - Dynamically generates provider forms from the installed engine (`--mode describe`), stores secrets encrypted via Windows DPAPI (`userdata\secrets.dat`), and redacts secrets (`sk-`, `AIza`, `Bearer`, KV/query/registered keys) and `<USER>` paths across logs and crash dialogs.
+  - Opt-in read-only `config.v3.toml` import with per-secret consent checkboxes and plaintext notice.
+  - Dedicated CSV Glossary manager (`GlossaryPage`) with validation, inline editing, default-enable flags, and Recycle Bin deletion.
+- **Integrated Lifecycle & Opt-In Legacy WebUI:**
+  - In-app **Engine**, **Updates & Maintenance** (`AppUpdatePage` + storage breakdown + sanitized diagnostics + `PDFMathTranslate-Updater.exe` launcher), and opt-in **Legacy WebUI** (`LegacyWebUiWindow`, separate `WebView2` profile, explicit network-exposure consent, immediate server teardown on window close).
+- **Seamless `v1.3.0 → v2.0.0` Upgrade & Rollback:**
+  - Format-3 installation receipt, per-file `app-files.json` SHA-256 verification, atomic `MigrationTransaction` preserving engines, translated PDFs, `WebView2`, `userdata`, and `config.v3.toml`, plus automatic handshake rollback (`MIG-04`) and manual rollback back to `v1.3.0` (`MIG-05`).
+- **Accessibility, Packaging & Notices:**
+  - Keyboard-only translation start (`Ctrl+Enter` + `AutomationProperties.Name` across views), POSIX `/` ZIP entry normalization in `scripts/Package.ps1` (fixing Windows PowerShell 5.1 compatibility with `MIG-02`), RC prerelease protection in `.github/workflows/release.yml`, and updated `THIRD_PARTY_NOTICES.md`.
+
+### Known Limitations (v2.0.0)
+- **Localization (`UI-12`, partial):** Runtime `ko`/`en` switching (`Strings.{ko,en}.resx`, zero missing keys) updates all 9 main navigation labels live; sub-page interior static labels remain in Korean and are slated for expansion in a follow-up minor update.
+- **Not yet executed:** 300–500 page large-document real translation (`RE-02`) and ≥ 60-minute continuous UI soak test (`RE-03`).
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

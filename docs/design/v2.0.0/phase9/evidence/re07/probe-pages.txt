@@ -1,0 +1,5 @@
+STATUS=OK
+APP_VERSION=2.0.0
+GLOSSARY_COUNT=0
+FINAL_PAGE=GlossaryPage
+VISITED=ViewerPage,GlossaryPage,QueuePage,HistoryPage,SettingsPage,EnginePage,MaintenancePage,LegacyWebUiPage,TranslatePage,ViewerPage,GlossaryPage

@@ -1,0 +1,161 @@
+<Page x:Class="PDFMathTranslate.App.Views.EnginePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="번역 엔진">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20" MaxWidth="860" HorizontalAlignment="Left">
+            <DockPanel Margin="0,0,0,12">
+                <TextBlock Text="번역 엔진 관리" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <ui:Button Content="자체 UI 호환성 확인"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0"
+                               Command="{Binding RunBridgeSelfTestCommand}" />
+                    <ui:Button Content="업데이트 확인"
+                               Appearance="Primary"
+                               Command="{Binding CheckUpdatesCommand}" />
+                </StackPanel>
+            </DockPanel>
+
+            <ui:InfoBar Margin="0,0,0,10"
+                        Severity="Error"
+                        IsOpen="{Binding HasError}"
+                        Title="엔진 작업 안내"
+                        Message="{Binding ErrorMessage}" />
+
+            <!-- Current installed engine summary -->
+            <Border Padding="14"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                    Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="170" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="설치된 엔진 버전" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding InstalledTag}" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="BabelDOC 버전" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding BabelDocVersion}" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="호환성 분류" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding InstalledCompatibility}" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="자체 UI 호환(브리지)" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding BridgeCompatibilityText}" TextWrapping="Wrap" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="권장 안정 버전" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Margin="0,0,0,6">
+                        <Run Text="{Binding StableTag, Mode=OneWay}" />
+                        <Run Text=" (BabelDOC " />
+                        <Run Text="{Binding StableBabelDoc, Mode=OneWay}" />
+                        <Run Text=")" />
+                    </TextBlock>
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="최신 버전 확인" FontWeight="SemiBold" />
+                    <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LatestSummary}" TextWrapping="Wrap" />
+                </Grid>
+            </Border>
+
+            <!-- Install / rollback / cleanup actions -->
+            <Border Padding="14"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="설치 · 롤백 · 정리" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ui:Button Content="권장 안정 버전 설치"
+                                   Appearance="Primary"
+                                   Margin="0,0,8,6"
+                                   IsEnabled="{Binding CanModify}"
+                                   Click="OnInstallStableClick" />
+                        <ui:Button Content="이전 엔진 버전으로 롤백"
+                                   Appearance="Secondary"
+                                   Margin="0,0,8,6"
+                                   IsEnabled="{Binding CanRollback}"
+                                   Click="OnRollbackEngineClick" />
+                        <ui:Button Content="비활성 구 버전 정리 (결과물 보존)"
+                                   Appearance="Secondary"
+                                   Margin="0,0,8,6"
+                                   IsEnabled="{Binding CanModify}"
+                                   Click="OnCleanupOldVersionsClick" />
+                        <ui:Button Content="작업 취소"
+                                   Appearance="Danger"
+                                   Margin="0,0,0,6"
+                                   Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
+                                   Command="{Binding CancelOperationCommand}" />
+                    </WrapPanel>
+
+                    <!-- Release list -->
+                    <TextBlock Text="사용 가능한 정식 엔진 릴리스" FontSize="13" FontWeight="SemiBold" Margin="0,4,0,6" />
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox Grid.Column="0"
+                                  ItemsSource="{Binding AvailableReleases}"
+                                  SelectedItem="{Binding SelectedRelease}"
+                                  Margin="0,0,8,0" />
+                        <ui:Button Grid.Column="1"
+                                   Content="선택 버전 설치"
+                                   Appearance="Secondary"
+                                   IsEnabled="{Binding CanInstallSelected}"
+                                   Click="OnInstallSelectedClick" />
+                    </Grid>
+
+                    <!-- Specific tag install -->
+                    <TextBlock Text="특정 버전 태그 직접 설치 (예: v2.10.2)" FontSize="13" FontWeight="SemiBold" Margin="0,4,0,6" />
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="220" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:TextBox Grid.Column="0"
+                                    Text="{Binding CustomTagInput, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="v2.10.2"
+                                    Margin="0,0,8,0" />
+                        <ui:Button Grid.Column="1"
+                                   Content="태그로 설치"
+                                   Appearance="Secondary"
+                                   IsEnabled="{Binding CanModify}"
+                                   Click="OnInstallByTagClick" />
+                    </Grid>
+
+                    <ProgressBar Height="8"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ProgressPercent}"
+                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
+                                 Margin="0,4,0,6" />
+
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="ForestGreen" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="※ 엔진 설치·롤백·정리 전 활성 번역 작업 및 레거시 WebUI 세션 여부를 검사하며, 구 엔진 정리 시 내부 pdf2zh_files 결과물은 userdata\legacy-results로 안전하게 이관됩니다."
+                       FontSize="12"
+                       Opacity="0.75"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

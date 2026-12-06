@@ -1,0 +1,114 @@
+<Page x:Class="PDFMathTranslate.App.Views.QueuePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="작업 대기열">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+            <TextBlock Text="작업 대기열" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,4" />
+            <ui:Button Content="{Binding PauseToggleLabel}"
+                       Margin="0,0,8,4"
+                       Appearance="Secondary"
+                       Command="{Binding TogglePauseCommand}" />
+            <ui:Button Content="완료 항목 지우기"
+                       Margin="0,0,0,4"
+                       Appearance="Secondary"
+                       Command="{Binding ClearCompletedCommand}" />
+        </WrapPanel>
+
+        <ui:InfoBar Grid.Row="1"
+                    Margin="0,0,0,10"
+                    Severity="Error"
+                    IsOpen="{Binding HasError}"
+                    Title="재시도 불가"
+                    Message="{Binding ErrorMessage}" />
+
+        <ListView Grid.Row="2" ItemsSource="{Binding Items}" BorderThickness="0">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Border Margin="0,0,0,10"
+                            Padding="14"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource ControlElevationBorderBrush}">
+                        <StackPanel>
+                            <StackPanel>
+                                <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap">
+                                    <Run Text="{Binding FileName}" />
+                                    <Run Text="{Binding StateDisplay, StringFormat=  [{0}]}" FontSize="13" FontWeight="Normal" />
+                                    <Run Text="{Binding ProviderDisplayName, StringFormat=  · {0}}" FontSize="12" FontWeight="Normal" />
+                                </TextBlock>
+                                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <ui:Button Content="맨 위로"
+                                               Margin="0,0,6,4"
+                                               Visibility="{Binding CanMoveToTop, Converter={StaticResource BoolToVis}}"
+                                               Command="{Binding DataContext.MoveToTopCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Content="취소"
+                                               Margin="0,0,6,4"
+                                               Appearance="Danger"
+                                               Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
+                                               Command="{Binding DataContext.CancelJobCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Content="다시 번역(처음부터)"
+                                               Margin="0,0,6,4"
+                                               Appearance="Primary"
+                                               Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                               Command="{Binding DataContext.RetryJobCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Content="로그"
+                                               Margin="0,0,0,4"
+                                               Appearance="Secondary"
+                                               Click="OnOpenJobLogClick"
+                                               Tag="{Binding JobLogPath}" />
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <ProgressBar Margin="0,8,0,0" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressOverall}" />
+
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock FontSize="12">
+                                    <Run Text="{Binding ProgressOverall, StringFormat={}{0:F1}%}" />
+                                    <Run Text=" · " />
+                                    <Run Text="{Binding StageDisplay}" />
+                                    <Run Text="  " />
+                                    <Run Text="{Binding EtaDisplay}" />
+                                </TextBlock>
+                                <TextBlock DockPanel.Dock="Right"
+                                           Text="{Binding ErrorSummary}"
+                                           FontSize="12"
+                                           Foreground="Firebrick"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                            </DockPanel>
+                            <Expander Header="상세 보기"
+                                      IsExpanded="False"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding HasErrorDetail, Converter={StaticResource BoolToVis}}">
+                                <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                                    <TextBox Text="{Binding ErrorDetail, Mode=OneWay}"
+                                             IsReadOnly="True"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             FontSize="11"
+                                             FontFamily="Consolas"
+                                             TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</Page>

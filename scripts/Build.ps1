@@ -2,12 +2,18 @@
 param(
     [string]$OutputDir,
     [string]$WebView2Dir,
-    [string]$WebView2Version = '1.0.3537.50'
+    [string]$WebView2Version = '1.0.3537.50',
+    [string]$DevRoot,
+    [string]$Configuration = 'Release'
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'build' }
+if (-not $DevRoot) {
+    if ($env:PMT_DEV_ROOT) { $DevRoot = $env:PMT_DEV_ROOT }
+    else { $DevRoot = Join-Path $repoRoot '.devenv' }
+}
 $vendorDir = Join-Path $repoRoot ("vendor\webview2-$WebView2Version")
 
 $versionFile = Join-Path $repoRoot 'VERSION'
@@ -69,10 +75,25 @@ function Restore-WebView2([string]$TargetDir, [string]$Version) {
     }
 }
 
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (-not [IO.File]::Exists($compiler)) {
-    throw ".NET Framework 4.x C# compiler not found at: $compiler"
+function Resolve-DotNet([string]$Root) {
+    $devDotNet = Join-Path $Root 'sdk\dotnet.exe'
+    if ([IO.File]::Exists($devDotNet)) {
+        $env:DOTNET_CLI_HOME = Join-Path $Root 'clihome'
+        $env:NUGET_PACKAGES = Join-Path $Root 'nuget'
+        $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        $env:DOTNET_NOLOGO = '1'
+        return $devDotNet
+    }
+    $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($cmd) {
+        $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        $env:DOTNET_NOLOGO = '1'
+        return $cmd.Source
+    }
+    throw "dotnet SDK not found at '$devDotNet' or on PATH."
 }
+
+$dotnet = Resolve-DotNet -Root $DevRoot
 
 $resolvedWebView2 = $null
 if (Test-WebView2Files $WebView2Dir) {
@@ -92,78 +113,27 @@ if ([IO.File]::Exists($manifestSrc)) {
     Copy-Item -LiteralPath $manifestSrc -Destination (Join-Path $OutputDir 'engine-manifest.json') -Force
 }
 
-$asmInfoPath = Join-Path ([IO.Path]::GetTempPath()) ("pmt-asminfo-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".cs")
-$asmInfoCode = @"
-using System.Reflection;
-[assembly: AssemblyTitle("PDFMathTranslate Desktop")]
-[assembly: AssemblyProduct("PDFMathTranslate Desktop")]
-[assembly: AssemblyVersion("$appVersion.0")]
-[assembly: AssemblyFileVersion("$appVersion.0")]
-[assembly: AssemblyInformationalVersion("$appVersion")]
-"@
-[IO.File]::WriteAllText($asmInfoPath, $asmInfoCode, [Text.UTF8Encoding]::new($false))
-
-try {
-    $iconPath = Join-Path $repoRoot 'assets\desktop.ico'
-    $outDesktop = Join-Path $OutputDir 'PDFMathTranslate-Desktop.exe'
-    $outUpdater = Join-Path $OutputDir 'PDFMathTranslate-Updater.exe'
-    $coreDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.Core.dll'
-    $winFormsDll = Join-Path $OutputDir 'Microsoft.Web.WebView2.WinForms.dll'
-
-    & $compiler `
-        /nologo `
-        /target:winexe `
-        /platform:x64 `
-        /optimize+ `
-        /codepage:65001 `
-        "/win32icon:$iconPath" `
-        "/out:$outDesktop" `
-        /r:System.Windows.Forms.dll `
-        /r:System.Drawing.dll `
-        /r:System.Web.Extensions.dll `
-        /r:System.IO.Compression.dll `
-        /r:System.IO.Compression.FileSystem.dll `
-        "/r:$coreDll" `
-        "/r:$winFormsDll" `
-        $asmInfoPath `
-        (Join-Path $repoRoot 'src\Desktop.cs') `
-        (Join-Path $repoRoot 'src\Backend.cs') `
-        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
-        (Join-Path $repoRoot 'src\EngineManager.cs') `
-        (Join-Path $repoRoot 'src\EngineDialog.cs') `
-        (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
-        (Join-Path $repoRoot 'src\AppUpdateDialog.cs') `
-        (Join-Path $repoRoot 'src\MaintenanceCore.cs') `
-        (Join-Path $repoRoot 'src\MaintenanceDialog.cs')
-    if ($LASTEXITCODE -ne 0) { throw "Desktop C# compiler failed with exit code $LASTEXITCODE" }
-
-    & $compiler `
-        /nologo `
-        /target:winexe `
-        /platform:x64 `
-        /optimize+ `
-        /codepage:65001 `
-        "/win32icon:$iconPath" `
-        "/out:$outUpdater" `
-        /r:System.Windows.Forms.dll `
-        /r:System.Drawing.dll `
-        /r:System.Web.Extensions.dll `
-        /r:System.IO.Compression.dll `
-        /r:System.IO.Compression.FileSystem.dll `
-        $asmInfoPath `
-        (Join-Path $repoRoot 'src\Updater.cs') `
-        (Join-Path $repoRoot 'src\UpdateCoordinator.cs') `
-        (Join-Path $repoRoot 'src\Backend.cs') `
-        (Join-Path $repoRoot 'src\EngineManager.cs') `
-        (Join-Path $repoRoot 'src\AppUpdateManager.cs') `
-        (Join-Path $repoRoot 'src\MaintenanceCore.cs') `
-        (Join-Path $repoRoot 'src\MaintenanceDialog.cs')
-    if ($LASTEXITCODE -ne 0) { throw "Updater C# compiler failed with exit code $LASTEXITCODE" }
-
-    $b1 = Get-Item -LiteralPath $outDesktop
-    $b2 = Get-Item -LiteralPath $outUpdater
-    Write-Host "Built: $($b1.FullName) ($($b1.Length) bytes, v$($b1.VersionInfo.FileVersion))"
-    Write-Host "Built: $($b2.FullName) ($($b2.Length) bytes, v$($b2.VersionInfo.FileVersion))"
-} finally {
-    if ([IO.File]::Exists($asmInfoPath)) { [IO.File]::Delete($asmInfoPath) }
+# Restore and SHA-256 verify PDF.js viewer assets into vendor\pdfviewer
+$restorePdfJs = Join-Path $PSScriptRoot 'Restore-PdfJs.ps1'
+if ([IO.File]::Exists($restorePdfJs)) {
+    & $restorePdfJs -DevRoot $DevRoot
 }
+
+$slnPath = Join-Path $repoRoot 'PDFMathTranslate-Desktop.sln'
+& $dotnet build $slnPath -c $Configuration "-p:WebView2Dir=$resolvedWebView2" "-p:WebView2Version=$WebView2Version"
+if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
+
+$launcherOut = Join-Path $repoRoot "src\Launcher\bin\$Configuration\net48\PDFMathTranslate-Desktop.exe"
+$updaterOut = Join-Path $repoRoot "src\Updater\bin\$Configuration\net48\PDFMathTranslate-Updater.exe"
+if (-not [IO.File]::Exists($launcherOut)) { throw "Missing built Launcher EXE: $launcherOut" }
+if (-not [IO.File]::Exists($updaterOut)) { throw "Missing built Updater EXE: $updaterOut" }
+
+$outDesktop = Join-Path $OutputDir 'PDFMathTranslate-Desktop.exe'
+$outUpdater = Join-Path $OutputDir 'PDFMathTranslate-Updater.exe'
+Copy-Item -LiteralPath $launcherOut -Destination $outDesktop -Force
+Copy-Item -LiteralPath $updaterOut -Destination $outUpdater -Force
+
+$b1 = Get-Item -LiteralPath $outDesktop
+$b2 = Get-Item -LiteralPath $outUpdater
+Write-Host "Built: $($b1.FullName) ($($b1.Length) bytes, v$($b1.VersionInfo.FileVersion))"
+Write-Host "Built: $($b2.FullName) ($($b2.Length) bytes, v$($b2.VersionInfo.FileVersion))"

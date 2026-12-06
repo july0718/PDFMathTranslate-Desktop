@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "code": "AUTH_FAILED",
+      "retryable": false,
+      "suggestedAction": "CheckApiKey",
+      "engineErrorTypes": ["AuthenticationError", "PermissionDeniedError"],
+      "pattern": "(?i)(\\b401\\b|\\b403\\b|invalid[\\s_\\-]*api[\\s_\\-]*key|incorrect\\s+api\\s+key|unauthorized|authentication\\s+(failed|error)|permission\\s+denied|invalid\\s+token|access\\s+denied)"
+    },
+    {
+      "code": "RATE_LIMITED",
+      "retryable": true,
+      "suggestedAction": "Retry",
+      "engineErrorTypes": ["RateLimitError"],
+      "pattern": "(?i)(\\b429\\b|rate[\\s_\\-]*limit|too\\s+many\\s+requests|quota\\s+exceeded|insufficient_quota|rpm\\s+limit|tpm\\s+limit)"
+    },
+    {
+      "code": "INPUT_ENCRYPTED",
+      "retryable": false,
+      "suggestedAction": "None",
+      "engineErrorTypes": ["EncryptedPdfError"],
+      "pattern": "(?i)(password\\s*(required|protected|incorrect)|encrypted\\s*pdf|file\\s+is\\s+encrypted|pdf\\s+is\\s+encrypted|cannot\\s+decrypt)"
+    },
+    {
+      "code": "INPUT_CORRUPT",
+      "retryable": false,
+      "suggestedAction": "None",
+      "engineErrorTypes": ["PdfReadError", "FileDataError", "PDFSyntaxError"],
+      "pattern": "(?i)(corrupt(ed)?\\s*pdf|not\\s+a\\s+(valid\\s+)?pdf|cannot\\s+open\\s+broken|invalid\\s+pdf|pdf\\s+syntax\\s+error|eof\\s+marker\\s+not\\s+found|no\\s+objects\\s+found|damaged\\s+pdf)"
+    },
+    {
+      "code": "DISK_FULL",
+      "retryable": true,
+      "suggestedAction": "FreeDiskSpace",
+      "engineErrorTypes": [],
+      "pattern": "(?i)(no\\s+space\\s+left\\s+on\\s+device|errno\\s*28|winerror\\s*112|disk\\s+full|not\\s+enough\\s+space\\s+on\\s+the\\s+disk)"
+    },
+    {
+      "code": "NETWORK_ERROR",
+      "retryable": true,
+      "suggestedAction": "Retry",
+      "engineErrorTypes": ["APIConnectionError", "APITimeoutError", "ConnectionError", "TimeoutError"],
+      "pattern": "(?i)(timed?\\s*out|connection\\s*(reset|refused|error|aborted|closed)|name\\s+or\\s+service\\s+not\\s+known|getaddrinfo\\s+failed|failed\\s+to\\s+resolve|network\\s+is\\s+unreachable|ssl[\\s_\\-]*(error|cert)|proxy\\s+error|remote\\s+end\\s+closed|dns\\s+resolution)"
+    },
+    {
+      "code": "ENGINE_INCOMPATIBLE",
+      "retryable": false,
+      "suggestedAction": "OpenLegacyWebUi",
+      "engineErrorTypes": ["ModuleNotFoundError", "ImportError"],
+      "pattern": "(?i)(no\\s+adapter\\s+for|no\\s+module\\s+named|cannot\\s+import\\s+name|incompatible\\s+engine)"
+    }
+  ]
+}

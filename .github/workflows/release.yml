@@ -2,10 +2,10 @@ name: Build, Test, and Release
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop/v2.0.0 ]
     tags: [ 'v*' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop/v2.0.0 ]
   workflow_dispatch:
 
 permissions:
@@ -19,38 +19,56 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python 3.13 (for Fake-Engine Bridge Tests)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Verify Version Consistency
         shell: pwsh
         run: |
           $ver = (Get-Content -LiteralPath VERSION -Raw).Trim()
           $manifest = Get-Content -LiteralPath engine-manifest.json -Raw | ConvertFrom-Json
           if ([string]$manifest.desktopAppVersion -ne $ver) { throw "VERSION ($ver) != engine-manifest.json ($($manifest.desktopAppVersion))" }
-          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$ver") { throw "Tag ($($env:GITHUB_REF_NAME)) != v$ver" }
-          Write-Host "Version consistency verified: v$ver"
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$ver" -and $env:GITHUB_REF_NAME -notlike "v$ver-*") { throw "Tag ($($env:GITHUB_REF_NAME)) does not match v$ver or v$ver-*" }
+          Write-Host "Version consistency verified: v$ver (ref=$($env:GITHUB_REF_NAME))"
 
       - name: Build Desktop App and Updater/Maintenance (x64)
         shell: pwsh
         run: .\scripts\Build.ps1
 
+      - name: Run Python Bridge Tests (IT-BR-01, Fake Engine)
+        shell: pwsh
+        run: python -I -X utf8 -B -m unittest discover -s tests/Bridge.Tests -v
+
+      - name: Run .NET Unit & Fake-Engine Integration Tests (Excluding RealEngine)
+        shell: pwsh
+        run: dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine" --verbosity normal
+
       - name: Run Backend Integration Tests
         shell: pwsh
-        run: .\tests\Run-BackendTests.ps1
+        run: .\tests\legacy\Run-BackendTests.ps1
 
       - name: Run Engine Manager Tests
         shell: pwsh
-        run: .\tests\Run-EngineManagerTests.ps1
+        run: .\tests\legacy\Run-EngineManagerTests.ps1
 
       - name: Run App Self-Update & Rollback Tests
         shell: pwsh
-        run: .\tests\Run-AppUpdateTests.ps1
+        run: .\tests\legacy\Run-AppUpdateTests.ps1
 
       - name: Run Maintenance, Repair, Storage, Diagnostics & Uninstall Tests
         shell: pwsh
-        run: .\tests\Run-MaintenanceTests.ps1
+        run: .\tests\legacy\Run-MaintenanceTests.ps1
 
       - name: Run Installer Tests
         shell: pwsh
-        run: .\tests\Test-Installer.ps1
+        run: .\tests\legacy\Test-Installer.ps1
 
       - name: Package Release ZIP, Setup.exe, and SHA-256
         shell: pwsh
@@ -58,11 +76,11 @@ jobs:
 
       - name: Run Setup.exe Smoke Tests (Install, Repair, Uninstall)
         shell: pwsh
-        run: .\tests\Test-Setup.ps1
+        run: .\tests\legacy\Test-Setup.ps1
 
       - name: Run Zero-Console-Popup Verification
         shell: pwsh
-        run: .\tests\Test-NoConsoleWindows.ps1
+        run: .\tests\legacy\Test-NoConsoleWindows.ps1
 
       - name: Audit Release Artifacts
         shell: pwsh
@@ -73,18 +91,8 @@ jobs:
           if (-not (Test-Path $setup)) { throw "Missing Setup EXE: $setup" }
           $setupFvi = (Get-Item $setup).VersionInfo.FileVersion
           if ($setupFvi -ne "$ver.0") { throw "Setup EXE FileVersion ($setupFvi) != $ver.0" }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
-          try {
-            $names = @($z.Entries | ForEach-Object { $_.FullName })
-            foreach ($req in @('PDFMathTranslate-Desktop.exe','PDFMathTranslate-Updater.exe','engine-manifest.json','Install.ps1','Install.cmd','LICENSE')) {
-              if ($names -notcontains $req) { throw "Missing required file in release ZIP: $req" }
-            }
-            foreach ($n in $names) {
-              if ($n -like '*.pdf' -or $n -like '*.log' -or $n -like '*config.v3.toml*') { throw "Forbidden file in release ZIP: $n" }
-            }
-            Write-Host "Release artifacts audit passed (ZIP: $($names.Count) files, Setup EXE: v$setupFvi)."
-          } finally { $z.Dispose() }
+          .\scripts\Test-PackageRules.ps1 -ZipPath $zip -ExpectedVersion $ver
+          Write-Host "Release artifacts audit passed (Setup EXE: v$setupFvi)."
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -96,35 +104,46 @@ jobs:
             dist/*.sha256
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'phase')
         uses: softprops/action-gh-release@v2
         with:
           draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           body: |
-            ## PDFMathTranslate Desktop v1.3.0
+            ## PDFMathTranslate Desktop v2.0.0
 
-            An unofficial Windows x64 desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC).
+            An unofficial Windows x64 native desktop client for [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) and [BabelDOC](https://github.com/funstory-ai/BabelDOC).
 
-            ### Highlights in v1.3.0
-            - **Single-File Setup Wizard (`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`):** 8-step Windows GUI installer (Welcome, License/Notices, Install Path validation, Environment Check, Engine Selection, Options, Progress, Completion) with automatic detection of existing installations (opening the Maintenance Manager instead of overwriting). No administrator privileges required.
-            - **Unified Maintenance Manager GUI (integrated into `PDFMathTranslate-Updater.exe`):** Manage Overview/Updates, Repair (app files, shortcuts, registry, interrupted transactions), Storage Management (accurate breakdown & safe cleanup protecting active engine, rollback backups, and user PDFs), Environment Diagnostics (with sanitized report export), and Safe Uninstall (3 modes preserving user configs and translated PDFs). Works independently even if `PDFMathTranslate-Desktop.exe` is damaged.
-            - **Windows Installed Apps Registration (HKCU):** Appears in Windows Settings → Installed Apps and Control Panel with synchronized `DisplayVersion`, Modify, and Uninstall integration.
-            - **v1.2.0 Self-Update Compatible:** Existing `v1.2.0` users can update directly in-app (**Help → Check Desktop App Updates**).
+            ### Highlights in v2.0.0
+            - **Native Windows Desktop UI (WPF + WPF-UI on app-local .NET 10.0.15):** Replaces the embedded Gradio web page with a native fluent interface (Translate, Queue, History, PDF Viewer, Glossary, Settings, Engine, Updates & Maintenance, and optional Legacy WebUI).
+            - **Direct Python Stdio Bridge (No Open Network Port by Default):** Drives the upstream `pdf2zh-next` / `BabelDOC` engine directly over anonymous pipes (`CREATE_NO_WINDOW` + `KILL_ON_JOB_CLOSE` Job Object), eliminating default `0.0.0.0:7860` port exposure and never modifying `%USERPROFILE%\.config\pdf2zh\config.v3.toml`.
+            - **Multi-Document Queue, History & Crash Recovery:** Drag-and-drop multiple PDFs, prioritize/pause/cancel/retry jobs, persist job history in SQLite (`userdata\jobs.db`), and recover interrupted sessions cleanly.
+            - **Built-in High-Performance PDF Viewer (PDF.js 6.5.438 + WebView2):** Single-document and side-by-side comparison modes with synchronized scrolling, full-text search, zoom, instant Source/Mono/Dual switching, strict CSP, and isolated viewer profile (`userdata\WebView2Viewer`).
+            - **24-Provider Dynamic Configuration & DPAPI Secret Protection:** Auto-discovers provider schemas from the installed engine (`--mode describe`), stores API keys encrypted via Windows DPAPI (`userdata\secrets.dat`), masks secrets across logs/errors, and supports opt-in read-only import from `config.v3.toml`.
+            - **Glossary CSV Manager & Advanced Translation Options:** Create/edit/validate CSV glossaries, attach them per job, and configure all supported BabelDOC/pdf2zh-next options (rate limiting, compatibility mode, layout/OCR/formula thresholds).
+            - **Unified Lifecycle, Seamless v1.3.0 Upgrade & Rollback:** Manage translation engine versions, app updates, storage, diagnostics, and recovery inside the app or via independent `PDFMathTranslate-Updater.exe`. Existing `v1.3.0` installations upgrade in-place (auto-provisioning app-local `.NET 10.0.15` with SHA-512 verification) and can roll back cleanly to `v1.3.0`.
+            - **Opt-In Legacy WebUI Mode:** For compatibility fallback, launch the original Gradio WebUI on demand in a separate window with explicit network-exposure consent and automatic server shutdown on close.
 
             ### Which File Should I Download?
-            - **New users (Recommended):** Download **`PDFMathTranslate-Desktop-Setup-v1.3.0-win64.exe`** and double-click to install.
-            - **Existing v1.2.0 users:** Update directly inside the app (**Help → Check Desktop App Updates**).
-            - **Manual / Scripted install:** Download **`PDFMathTranslate-Desktop-v1.3.0-win64.zip`**.
+            - **New users (Recommended):** Download **`PDFMathTranslate-Desktop-Setup-v2.0.0-win64.exe`** and double-click to install (no admin rights required; app-local `.NET 10.0.15` is provisioned automatically).
+            - **Existing v1.2.0 / v1.3.0 users:** Update directly inside the app (**Help → Check Desktop App Updates**). Your translation engine, translated PDFs, WebView2 profile, and `config.v3.toml` are preserved automatically.
+            - **Manual / Scripted install:** Download **`PDFMathTranslate-Desktop-v2.0.0-win64.zip`**.
 
-            ### Verification & Unverified Items (v1.3.0)
-            - **Verified:** Windows x64 build (`Desktop.exe`, `Updater.exe`, `Setup.exe`), version consistency check, backend Job Object & active translation guard tests, `EngineManager` tests (19/19), `AppUpdateManager` & `Updater.exe` tests (33/33), `MaintenanceCore` tests (HKCU registry, diagnostics, storage, repair, 3 uninstall modes with PDF preservation), `Setup.exe --silent` install/repair/uninstall smoke tests, and isolated **published `v1.2.0` → `v1.3.0` self-update compatibility test**.
-            - **Not yet verified:**
-              - Fresh (clean) Windows 10/11 VM/Sandbox installation without pre-installed WebView2 Runtime or Visual C++ Redistributable.
-              - Interactive mouse click-through of Setup Wizard & Maintenance GUI buttons (recommended manual UI check).
+            ### Verification & Known Limitations (v2.0.0)
+            - **Verified:**
+              - Windows x64 build (0 warnings / 0 errors), version consistency, `MIG-02` package rules (`23.47 MB` uncompressed / `100 MB` limit), and CI smoke tests.
+              - Automated suites: `.NET` xUnit (`229/229`), Python bridge (`12/12`), legacy suites (`LEG-01`–`LEG-06` + `HkcuGuard`), and zero-console-popup verification (`RE-06`).
+              - Profile-isolated real-engine bridge tests (`IT-BR-02`–`09`, `RE-01`, `RE-04` invalid key, `RE-05` userdata preservation across update/rollback) with host `config.v3.toml` SHA-256 unchanged.
+              - Performance targets: 1,000-page PDF first render `206 ms` (`PT-01`), page jump `184.4 ms` (`PT-02`), compare-mode WebView2 memory `479.9 MB` private (`PT-03`), cold start avg `2,264.7 ms` / max `2,789 ms` (`PT-04`).
+              - Isolated packaged UI verification (`UI-10` Maintenance Manager launch, `MIG-05` v2.0.0 → v1.3.0 manual rollback + live legacy translation `LEG-07`), live GitHub RC upgrade & rollback (`MIG-01`, `RE-08`), and clean Windows 11 Sandbox fresh `Setup.exe` install + real Mono/Dual Korean translation (`RE-07`; clean OS had `GlobalDotNet=False`, `VC++x64=False` installed per prerequisites, `WebView2` pre-installed by Windows 11).
+            - **Partial / Unverified Limitations:**
+              - **`UI-12` (Localization — Partial):** Runtime `ko`/`en` resource switching (`Strings.{ko,en}.resx`, zero missing keys) and live switching of all 9 main navigation items are implemented; interior static labels/descriptions on sub-pages remain in Korean in `v2.0.0` and will be expanded to full English in a follow-up minor release.
+              - **`RE-02` (300–500 page large-document real translation):** Not executed due to external free API limits (`SiliconFlowFree`) and duration.
+              - **`RE-03` (≥ 60-minute continuous UI soak test):** Not executed as a 60-minute live soak run (UI throttling at ≤ 4 Hz and zero off-UI-thread ViewModel updates are verified via automated tests).
 
             ### Security & License Notice
-            Licensed under **AGPL-3.0**. This open-source release is not Authenticode code-signed; Windows SmartScreen may display a warning on first run. Verify file integrity using the official `.sha256` checksum files.
+            Licensed under **AGPL-3.0** (see `LICENSE` and `THIRD_PARTY_NOTICES.md`). This open-source release is not Authenticode code-signed; Windows SmartScreen may display a warning on first run. Verify file integrity using the official `.sha256` checksum files.
           files: |
             dist/*.exe
             dist/*.zip
