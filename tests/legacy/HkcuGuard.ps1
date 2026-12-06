@@ -21,7 +21,7 @@ function Get-HkcuUninstallSnapshot {
             })
         }
     }
-    return ($result.ToArray() | ConvertTo-Json -Depth 5 -Compress)
+    return [string](ConvertTo-Json -InputObject @($result.ToArray()) -Depth 5 -Compress)
 }
 
 function Assert-HkcuUninstallUnchanged {
@@ -32,7 +32,7 @@ function Assert-HkcuUninstallUnchanged {
         [Parameter(Mandatory = $true)]
         [string]$ScriptName
     )
-    $afterSnapshot = Get-HkcuUninstallSnapshot
+    [string]$afterSnapshot = Get-HkcuUninstallSnapshot
     if ($BeforeSnapshot -ne $afterSnapshot) {
         Write-Error "HKCU GUARD FAIL [$ScriptName]: HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop* changed during test execution!`nBEFORE: $BeforeSnapshot`nAFTER:  $afterSnapshot"
         throw "HKCU Uninstall key modified by $ScriptName"
