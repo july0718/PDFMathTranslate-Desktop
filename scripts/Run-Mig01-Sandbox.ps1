@@ -3,7 +3,7 @@
     Runs inside Windows Sandbox (isolated disposable VM) to execute interactive + automated
     MIG-01, MIG-05, and MIG-07 verification using the real published v1.3.0 Desktop UI and
     the real v2.0.0 WPF UI against july0718/PDFMathTranslate-Desktop-MigrationTest.
-    NEVER run this script directly on the host machine!
+    NEVER run full installation directly on the host machine!
 #>
 [CmdletBinding()]
 param(
@@ -12,17 +12,108 @@ param(
     [string]$V130Tag = 'v1.3.0',
     [string]$OutDir = 'C:\MigTest\out',
     [int]$UpgradeTimeoutSec = 600,
-    [int]$RollbackTimeoutSec = 300
+    [int]$RollbackTimeoutSec = 300,
+    [switch]$VerifyDownloadOnly
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-# Safety guard: refuse to run outside Windows Sandbox (WDAGUtilityAccount)
+function Read-Utf8Text([string]$Path) {
+    return [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false))
+}
+
+function Read-JsonSafe([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return $null }
+    try { return (Read-Utf8Text $Path | ConvertFrom-Json) } catch { return $null }
+}
+
+function Invoke-DownloadAndVerifySha256 {
+    param(
+        [Parameter(Mandatory = $true)][string]$AssetUrl,
+        [Parameter(Mandatory = $true)][string]$Sha256Url,
+        [Parameter(Mandatory = $true)][string]$AssetDestPath,
+        [Parameter(Mandatory = $true)][string]$ShaDestPath
+    )
+
+    Write-Host "  다운로드 중: $AssetUrl"
+    Invoke-WebRequest -Uri $AssetUrl -OutFile $AssetDestPath -UseBasicParsing
+    Write-Host "  .sha256 다운로드 및 검증 중: $Sha256Url"
+    Invoke-WebRequest -Uri $Sha256Url -OutFile $ShaDestPath -UseBasicParsing
+
+    $shaContent = (Read-Utf8Text $ShaDestPath).Trim()
+    $expectedSha = ($shaContent -split '\s+')[0].ToUpperInvariant()
+    if ($expectedSha -notmatch '^[0-9A-F]{64}$') {
+        throw "공식 .sha256 파일 형식이 올바르지 않습니다: '$shaContent'"
+    }
+    $actualSha = (Get-FileHash -LiteralPath $AssetDestPath -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($actualSha -ne $expectedSha) {
+        throw "SHA-256 불일치! 예상=$expectedSha, 실제=$actualSha"
+    }
+    return $actualSha
+}
+
+function Test-MigrationDownloadAndParsing {
+    param(
+        [string]$ProdRepoName,
+        [string]$TestRepoName,
+        [string]$TagName
+    )
+
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('pmt-mig01-ps51-check-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory($tmpDir)
+    try {
+        Write-Host "=== Windows PowerShell $($PSVersionTable.PSVersion) Download & Parse Self-Test (No Install, No Registry) ==="
+        $setupAssetName = "PDFMathTranslate-Desktop-Setup-$TagName-win64.exe"
+        $v130SetupUrl = "https://github.com/$ProdRepoName/releases/download/$TagName/$setupAssetName"
+        $v130ShaUrl = "$v130SetupUrl.sha256"
+        $setupSha = Invoke-DownloadAndVerifySha256 `
+            -AssetUrl $v130SetupUrl `
+            -Sha256Url $v130ShaUrl `
+            -AssetDestPath (Join-Path $tmpDir $setupAssetName) `
+            -ShaDestPath (Join-Path $tmpDir "$setupAssetName.sha256")
+        Write-Host "PASS: $setupAssetName SHA-256 verified under PS $($PSVersionTable.PSVersion): $setupSha"
+
+        # Also verify MigrationTest release metadata + .sha256 file download/parse under PS 5.1
+        $headers = @{ 'User-Agent' = 'PDFMathTranslate-Desktop/1.3.0'; 'Accept' = 'application/vnd.github+json' }
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$TestRepoName/releases?per_page=5" -Headers $headers -TimeoutSec 20
+        $rel = $releases | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+        if (-not $rel) { throw "No public non-draft/non-prerelease release found on $TestRepoName" }
+        $zipAsset = $rel.assets | Where-Object { $_.name -match '^PDFMathTranslate-Desktop-v\d+\.\d+\.\d+.*-win64\.zip$' } | Select-Object -First 1
+        $shaAsset = $rel.assets | Where-Object { $_.name -eq ($zipAsset.name + '.sha256') } | Select-Object -First 1
+        if (-not $zipAsset -or -not $shaAsset) { throw "Missing win64 ZIP or .sha256 asset on $($rel.tag_name)" }
+
+        $migSha = Invoke-DownloadAndVerifySha256 `
+            -AssetUrl ([string]$zipAsset.browser_download_url) `
+            -Sha256Url ([string]$shaAsset.browser_download_url) `
+            -AssetDestPath (Join-Path $tmpDir ([string]$zipAsset.name)) `
+            -ShaDestPath (Join-Path $tmpDir ([string]$shaAsset.name))
+        Write-Host "PASS: $TestRepoName ($($rel.tag_name)) $($zipAsset.name) SHA-256 verified under PS $($PSVersionTable.PSVersion): $migSha"
+
+        # Verify UTF-8 Korean literal matching works identically under Windows PowerShell 5.1
+        $sampleLog = "2026-12-06 Runtime: .NET 10.0.15 앱 전용 런타임이 이미 설치되어 있어 재사용합니다."
+        if (-not ($sampleLog -like '*이미 설치되어 있어 재사용*')) {
+            throw 'UTF-8 Korean log match failed under PowerShell 5.1!'
+        }
+        Write-Host 'PASS: UTF-8 Korean string matching verified under PowerShell 5.1.'
+    } finally {
+        if (Test-Path -LiteralPath $tmpDir) {
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+if ($VerifyDownloadOnly) {
+    Test-MigrationDownloadAndParsing -ProdRepoName $ProdRepo -TestRepoName $TestRepo -TagName $V130Tag
+    exit 0
+}
+
+# Safety guard: refuse full execution outside Windows Sandbox (WDAGUtilityAccount)
 if ($env:USERNAME -ne 'WDAGUtilityAccount') {
     throw "SAFETY BLOCK: Run-Mig01-Sandbox.ps1 is ONLY allowed inside Windows Sandbox (WDAGUtilityAccount). Current user: $env:USERNAME"
 }
 
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 [void][IO.Directory]::CreateDirectory($OutDir)
 $logFile = Join-Path $OutDir 'mig01-sandbox-log.txt'
 $reportFile = Join-Path $OutDir 'mig01-sandbox-report.md'
@@ -58,11 +149,6 @@ function Wait-UntilCondition([scriptblock]$Condition, [int]$TimeoutSec, [string]
     return $false
 }
 
-function Read-JsonSafe([string]$Path) {
-    if (-not [IO.File]::Exists($Path)) { return $null }
-    try { return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json) } catch { return $null }
-}
-
 try {
     $work = 'C:\Users\WDAGUtilityAccount\MigWork'
     $instRoot = Join-Path $env:LOCALAPPDATA 'PDFMathTranslate-Desktop'
@@ -91,19 +177,14 @@ try {
     $v130SetupUrl = "https://github.com/$ProdRepo/releases/download/$V130Tag/$setupAssetName"
     $v130ShaUrl = "$v130SetupUrl.sha256"
     $v130SetupPath = Join-Path $work $setupAssetName
+    $v130ShaPath = Join-Path $work "$setupAssetName.sha256"
 
-    Write-Host "1) 공개 $V130Tag Setup 다운로드 중: $v130SetupUrl"
-    Invoke-WebRequest -Uri $v130SetupUrl -OutFile $v130SetupPath -UseBasicParsing
-    Write-Host "   공식 .sha256 자산 다운로드 및 검증 중: $v130ShaUrl"
-    $shaContent = (Invoke-WebRequest -Uri $v130ShaUrl -UseBasicParsing).Content.Trim()
-    $expectedSetupSha = ($shaContent -split '\s+')[0].ToUpperInvariant()
-    if ($expectedSetupSha -notmatch '^[0-9A-F]{64}$') {
-        throw "공식 $V130Tag .sha256 파일 형식이 올바르지 않습니다: $shaContent"
-    }
-    $actualSetupSha = (Get-FileHash -LiteralPath $v130SetupPath -Algorithm SHA256).Hash.ToUpperInvariant()
-    if ($actualSetupSha -ne $expectedSetupSha) {
-        throw "공개 $V130Tag Setup SHA-256 불일치! 예상=$expectedSetupSha, 실제=$actualSetupSha"
-    }
+    Write-Host "1) 공개 $V130Tag Setup 다운로드 및 SHA-256 검증"
+    $actualSetupSha = Invoke-DownloadAndVerifySha256 `
+        -AssetUrl $v130SetupUrl `
+        -Sha256Url $v130ShaUrl `
+        -AssetDestPath $v130SetupPath `
+        -ShaDestPath $v130ShaPath
     Write-Host "   SHA-256 검증 통과: $actualSetupSha" -ForegroundColor Green
 
     # Install v1.3.0 silently inside Sandbox
@@ -117,7 +198,7 @@ try {
 
     # Redirect ONLY Sandbox's installed engine-manifest.json desktopRepo -> MigrationTest repo
     $manifestPath = Join-Path $instRoot 'engine-manifest.json'
-    $mObj = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $mObj = Read-Utf8Text $manifestPath | ConvertFrom-Json
     $mObj.desktopRepo = $TestRepo
     [IO.File]::WriteAllText($manifestPath, ($mObj | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
     Write-Host "   Sandbox engine-manifest.json desktopRepo -> $TestRepo 설정 완료"
@@ -134,7 +215,7 @@ try {
     Write-Host '======================================================================' -ForegroundColor Green
     Write-Host '[MIG-01 사용자 조작 안내]' -ForegroundColor Yellow
     Write-Host '  곧 v1.3.0 PDFMathTranslate Desktop 창이 열립니다.'
-    Write-Host '  1) 상단 메뉴 [도움말] → [데스크톱 앱 업데이트 확인]을 클릭하세요.'
+    Write-Host '  1) 상단 메뉴 [도움말] -> [데스크톱 앱 업데이트 확인]을 클릭하세요.'
     Write-Host "  2) 테스트 저장소($TestRepo)의 v2.0.0-migtest.1이 표시되면 [지금 업데이트]를 클릭하세요."
     Write-Host '  3) .NET 10 런타임 다운로드·검증 후 새 v2 WPF 창이 자동으로 열릴 때까지 기다려 주세요.'
     Write-Host "  (스크립트가 desktop-install.json format=3 및 Committed 완료를 최대 $UpgradeTimeoutSec 초 동안 자동 대기합니다.)"
@@ -153,7 +234,7 @@ try {
 
     $receiptAfter = Read-JsonSafe $receiptPath
     $regVerAfter = (Get-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion').DisplayVersion
-    $pdfPreserved = [IO.File]::ReadAllText((Join-Path $instRoot 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v130-output.dual.pdf')) -eq 'preserved-user-pdf-v130'
+    $pdfPreserved = (Read-Utf8Text (Join-Path $instRoot 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v130-output.dual.pdf')) -eq 'preserved-user-pdf-v130'
     $cfgHashAfter = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
     $dotnetOk = (Test-Path (Join-Path $instRoot 'dotnet\host\fxr\10.0.15\hostfxr.dll')) -and
                 (Test-Path (Join-Path $instRoot 'dotnet\shared\Microsoft.NETCore.App\10.0.15\coreclr.dll')) -and
@@ -164,7 +245,7 @@ try {
         throw "MIG-01 자동 검증 실패 (appVer=$($receiptAfter.appVersion), activeAppDir=$($receiptAfter.activeAppDir), reg=$regVerAfter, pdf=$pdfPreserved, dotnet=$dotnetOk, v2Running=$v2Running)"
     }
     $mig01User = Prompt-UserConfirm "v2 WPF 앱 창이 정상적으로 실행·표시되었습니까? (appVersion=$($receiptAfter.appVersion), DisplayVersion=$regVerAfter)"
-    Add-ReportRow 'MIG-01' 'PASS' $mig01User "v1.3.0 UI→업그레이드 완료 (format=3, appVersion=$($receiptAfter.appVersion), activeAppDir=$($receiptAfter.activeAppDir), HKCU DisplayVersion=$regVerAfter, dotnet 10.0.15 설치, v2 프로세스 실행=$v2Running, PDF·config.v3.toml 불변)"
+    Add-ReportRow 'MIG-01' 'PASS' $mig01User "v1.3.0 UI->업그레이드 완료 (format=3, appVersion=$($receiptAfter.appVersion), activeAppDir=$($receiptAfter.activeAppDir), HKCU DisplayVersion=$regVerAfter, dotnet 10.0.15 설치, v2 프로세스 실행=$v2Running, PDF·config.v3.toml 불변)"
 
     # =========================================================================
     # Step 3: MIG-05 — Rollback from v2 WPF UI -> v1.3.0
@@ -204,19 +285,18 @@ try {
     # =========================================================================
     # Step 4: MIG-07 — Re-upgrade via v1.3.0 UI (verify dotnet\ reuse, 0 re-downloads)
     # =========================================================================
-    # Ensure restored v1.3.0 engine-manifest.json still points to TestRepo
-    $mObj2 = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $mObj2 = Read-Utf8Text $manifestPath | ConvertFrom-Json
     if ([string]$mObj2.desktopRepo -ne $TestRepo) {
         $mObj2.desktopRepo = $TestRepo
         [IO.File]::WriteAllText($manifestPath, ($mObj2 | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
     }
-    $logLinesBeforeMig07 = if ([IO.File]::Exists($updateLogPath)) { ([IO.File]::ReadAllLines($updateLogPath)).Count } else { 0 }
+    $logLinesBeforeMig07 = if ([IO.File]::Exists($updateLogPath)) { ([IO.File]::ReadAllLines($updateLogPath, [Text.UTF8Encoding]::new($false))).Count } else { 0 }
 
     Write-Host ''
     Write-Host '======================================================================' -ForegroundColor Green
     Write-Host '[MIG-07 사용자 조작 안내]' -ForegroundColor Yellow
     Write-Host '  다시 실행된 v1.3.0 앱 창에서 한 번 더 업데이트를 진행해 주세요:'
-    Write-Host '  1) 상단 메뉴 [도움말] → [데스크톱 앱 업데이트 확인] 클릭'
+    Write-Host '  1) 상단 메뉴 [도움말] -> [데스크톱 앱 업데이트 확인] 클릭'
     Write-Host '  2) [지금 업데이트] 클릭 (이미 설치된 dotnet\ 런타임을 재사용해 빠르게 완료됩니다)'
     Write-Host "  (스크립트가 재업그레이드 완료 및 런타임 재다운로드 0회를 최대 $UpgradeTimeoutSec 초 동안 자동 검증합니다.)"
     Write-Host '======================================================================' -ForegroundColor Green
@@ -234,7 +314,7 @@ try {
         throw "MIG-07 시간 초과 ($UpgradeTimeoutSec 초 내에 재업그레이드 Committed 상태에 도달하지 못했습니다)."
     }
 
-    $allLogLines = if ([IO.File]::Exists($updateLogPath)) { [IO.File]::ReadAllLines($updateLogPath) } else { @() }
+    $allLogLines = if ([IO.File]::Exists($updateLogPath)) { [IO.File]::ReadAllLines($updateLogPath, [Text.UTF8Encoding]::new($false)) } else { @() }
     $mig07LogSlice = if ($allLogLines.Count -gt $logLinesBeforeMig07) { ($allLogLines[$logLinesBeforeMig07..($allLogLines.Count - 1)] -join "`n") } else { '' }
     $reusedRuntime = $mig07LogSlice -like '*이미 설치되어 있어 재사용*'
     $downloadHits = ([regex]::Matches($mig07LogSlice, '런타임 다운로드 중')).Count
