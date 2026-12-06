@@ -104,11 +104,20 @@
    - 복구된 `v1.3.0` 실서버에 대해 `tests/legacy/Test-TranslationSmoke.py --port 7860 --pid 47656 --submit` 실행:
      - 영→한 번역(`SiliconFlowFree`) 완료, 다운로드 PDF 검증(`177,495 bytes`, `Pages=2`, `Hangul=True`, `English=True`, `PASS: Both Korean-only (mono) and bilingual (dual) PDFs verified.`).
 
-### 4.3 호스트 보호 기준선 확인
-- `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop*`: **`HkcuGuard.ps1` PASS (100% 불변)**
-- `%LOCALAPPDATA%\PDFMathTranslate-Desktop`: **항목 `18`개 100% 불변**
-- `%USERPROFILE%\.config\pdf2zh\config.v3.toml` 참고 사항:
-  - 복구된 `v1.3.0` 자체의 `pdf2zh --gui`가 실번역 요청을 처리할 때 `disable_config_auto_save = false` 기본 동작으로 마지막 번역 UI 옵션(`siliconflowfree = true`, `lang_in = "en"`, `lang_out = "ko"`, `no_mono = true`, `no_dual = false`)을 자동 저장하여 해시가 `ABD93A9F...` → `4D28C6C4...`로 갱신됨. 기존 API 키 및 상세 설정은 변경되지 않았음.
+### 4.3 호스트 보호 기준선 확인 및 사용자 프로필 완전 격리 재검증 (2026-12-06 22:03~22:06)
+- **1차 실증(21:47~21:49) 참고 사항**:
+  - `HKCU:\...\Uninstall\PDFMathTranslate-Desktop*` 및 `%LOCALAPPDATA%\PDFMathTranslate-Desktop`(18개)는 불변이었으나, `USERPROFILE`을 분리하지 않은 상태에서 복구된 `v1.3.0`의 `pdf2zh --gui`가 실번역 후 자동 저장(`disable_config_auto_save = false`)을 수행해 호스트 `%USERPROFILE%\.config\pdf2zh\config.v3.toml`의 해시가 `ABD93A9F...` → `4D28C6C4...`로 갱신됨(기존 API 키 및 상세 설정은 불변).
+  - 기존 백업 검색 결과 `ABD93A9F8A671C749C760795DADDA0526775FDED4312F1E39813761D3F4DACDC`와 일치하는 백업 파일은 호스트 내에 없어(검색 범위: `.config\pdf2zh`, `%LOCALAPPDATA%\PDFMathTranslate-Desktop`, 저장소, `%APPDATA%`, `C:\MigTest`, `Desktop`, `Documents`), 사용자 지침에 따라 현재 호스트 `config.v3.toml`을 덮어쓰지 않고 그대로 유지함.
+- **2차 사용자 프로필 완전 격리 재검증(22:03~22:06, `EXIT=0`)**:
+  - 격리 프로필: `%TEMP%\pmt-p7b-e2e-0837dc0e\profile` (`USERPROFILE`, `HOME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` 전면 격리 + `PMT_UPDATER_SKIP_REGISTRY=1`).
+  - **`UI-10` PASS**: 패키지 v2 앱(PID `59168`) → `MaintenancePage` → 실제 `MaintenanceDialog`(PID `34096`, `PDFMathTranslate Desktop — 설치 및 유지보수 관리자`) 표시 및 정상 종료.
+  - **`MIG-05` + 레거시 실번역 PASS**: 새 `AppUpdatePage`에서 `[이전 버전으로 복구]` → `예(&Y)` → `v2.0.0 → v1.3.0` 롤백 완료(`22:05:31`~`22:05:53`, `format=2`, `FileVersion=1.3.0.0`, `dotnet\` 보존) → 복구된 `v1.3.0`(PID `51776`) Gradio 서버(포트 `7860`, 리스너 PID `42324`)에서 `Test-TranslationSmoke.py --submit` 실번역 통과(`178,174 bytes`, `Pages=1`, `Hangul=True`, `English=True`, `sha256=0fd83f64...`).
+  - **격리 및 호스트 해시 일치 확인**:
+    - 격리 프로필 내부 `config.v3.toml` 생성 확인: `True` (`%TEMP%\pmt-p7b-e2e-0837dc0e\profile\.config\pdf2zh\config.v3.toml`, 종료 시 임시 폴더와 함께 정리)
+    - 호스트 `config.v3.toml` 시험 전 SHA-256: `4D28C6C498E987B346C4849BE89F20AAFB6C04A9CD605746722F846F43EF1F2A`
+    - 호스트 `config.v3.toml` 시험 후 SHA-256: `4D28C6C498E987B346C4849BE89F20AAFB6C04A9CD605746722F846F43EF1F2A` (**`unchanged=True`, 100% 일치**)
+    - `HkcuGuard.ps1`: `HKCU:\...\Uninstall\PDFMathTranslate-Desktop*` **PASS (불변)**
+    - `%LOCALAPPDATA%\PDFMathTranslate-Desktop`: 항목 **`18`개 불변 (`unchanged=True`)**
 
 ---
 
