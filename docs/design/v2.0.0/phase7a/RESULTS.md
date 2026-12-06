@@ -96,7 +96,7 @@ v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사
   - **손상 사실**: 격리 수정 이전의 레거시 테스트 실행으로 인해 호스트 운영 HKCU Uninstall 키가 삭제된 임시 폴더를 가리키도록 덮어써져 있었다.
     1. Phase 7a 착수 전(Phase 1~3 등 이전 `LEG-05`/`LEG-06` 실행 시점으로 추정): `SetupApp.cs`가 `--reg-subkey`를 하위 `Install.ps1`에 전달하지 않아 `DisplayVersion=1.3.0`, `InstallLocation=%TEMP%\pmt-noconsole-818d98e7\installed`로 덮어씀.
     2. Phase 7a Commit 1의 최초 `LEG-03` (`Run-AppUpdateTests.ps1`) 실행 시점(이전 Phase 1~3 `LEG-03`에서도 동일 결함 존재): `AppUpdateTests.cs`가 `Updater.exe` 호출 시 `--skip-registry`를 생략해 `DisplayVersion=1.2.1`, `InstallLocation=%TEMP%\pmt-appupdate-test-e8862d4d\installed`(삭제된 임시 폴더)로 덮어씀.
-  - **복구**: 에이전트는 호스트 레지스트리를 직접 수정하지 않았으며, 운영 HKCU 키 복구는 **사용자가 직접 수행**하였다. (초기 예비 보고서에서 손상 사실 대신 "보존"으로만 기재했던 보고 누락을 본 문서에서 정정한다.)
+  - **복구**: 에이전트는 호스트 레지스트리를 직접 수정하지 않았으며, 사용자가 **2026-12-06 17:19**에 운영 `1.3.0` 값으로 직접 복구하였고 이후 정상 유지 중이다(Commit 6 검증 실행은 복구 직전에 수행되었으며 실행 전후 불변 확인). 초기 예비 보고서에서 손상 사실 대신 "보존"으로만 기재했던 보고 누락을 본 문서에서 정정한다.
   - **근본 수정 및 재발 방지**:
     - `src/Setup/SetupApp.cs`: `-SkipRegistry` / `-RegistrySubKey`를 `Install.ps1`에 전달하도록 수정 (`aefac19`).
     - `tests/legacy/AppUpdateTests.cs`: 업데이트 및 수동 롤백 `Updater.exe` 호출에 `--skip-registry` 추가 (`aefac19`, `2536553`).
