@@ -24,6 +24,9 @@ try {
         (Join-Path $PSScriptRoot 'AppUpdateTests.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Json\JsonCompat.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Update\PackageManifest.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Activity\ActivityRegistry.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Runtime\RuntimeManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\AppUpdateManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Process\JobObjectProcess.cs') `

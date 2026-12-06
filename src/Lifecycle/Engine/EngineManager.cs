@@ -764,6 +764,9 @@ public sealed class EngineManager
         Action<int> progress,
         CancellationToken cancel)
     {
+        string busyReason;
+        if (!ActivityRegistry.EnsureIdle(rootDir, Path.Combine(rootDir, "userdata"), out busyReason))
+            throw new InvalidOperationException("번역 작업이 진행 중이어서 엔진을 변경할 수 없습니다: " + busyReason);
 
         string safeTag = SanitizeTag(target.Tag);
         Directory.CreateDirectory(updatesDir);
@@ -862,6 +865,10 @@ public sealed class EngineManager
 
     private void RollbackToPreviousCore(Action stopActiveBackend, Action startActiveBackend, Action<string> status)
     {
+        string busyReason;
+        if (!ActivityRegistry.EnsureIdle(rootDir, Path.Combine(rootDir, "userdata"), out busyReason))
+            throw new InvalidOperationException("번역 작업이 진행 중이어서 엔진을 복구할 수 없습니다: " + busyReason);
+
         var current = GetInstalledEngine();
         if (string.IsNullOrEmpty(current.PreviousTag) || string.IsNullOrEmpty(current.PreviousExePath) || !File.Exists(current.PreviousExePath))
             throw new InvalidOperationException("복구할 수 있는 이전 정상 작동 엔진 버전이 없습니다.");

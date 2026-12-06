@@ -617,6 +617,10 @@ public static class RepairManager
         {
             if (lockHandle == null) throw new InvalidOperationException("다른 설치·업데이트·복구 작업이 진행 중입니다.");
 
+            string busyReason;
+            if (!ActivityRegistry.EnsureIdle(root, Path.Combine(root, "userdata"), out busyReason))
+                throw new InvalidOperationException("번역 작업이 진행 중이어서 복구할 수 없습니다: " + busyReason);
+
             string src = sourceDir;
             if (string.IsNullOrEmpty(src) || !Directory.Exists(src))
             {
@@ -692,19 +696,28 @@ public static class UninstallManager
             if (lockHandle == null)
                 throw new InvalidOperationException("다른 설치·업데이트·복구 작업이 진행 중입니다.");
 
-            // Block uninstall if Desktop.exe from this install root is currently running
+            string busyReason;
+            if (!ActivityRegistry.EnsureIdle(root, Path.Combine(root, "userdata"), out busyReason))
+                throw new InvalidOperationException("번역 작업이 진행 중이어서 제거할 수 없습니다: " + busyReason);
+
+            // Block uninstall if Desktop.exe or v2 PDFMathTranslate.App.exe from this install root is currently running
             string targetExe = Path.Combine(root, "PDFMathTranslate-Desktop.exe");
-            foreach (var p in Process.GetProcessesByName("PDFMathTranslate-Desktop"))
+            string rootPrefix = root.TrimEnd('\\') + "\\";
+            foreach (string procName in new[] { "PDFMathTranslate-Desktop", "PDFMathTranslate.App" })
             {
-                using (p)
+                foreach (var p in Process.GetProcessesByName(procName))
                 {
-                    try
+                    using (p)
                     {
-                        if (!p.HasExited && string.Equals(p.MainModule.FileName, targetExe, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("PDFMathTranslate Desktop이 실행 중입니다. 번역 작업을 마치고 앱을 완전히 종료한 뒤 제거해 주세요.");
+                        try
+                        {
+                            if (!p.HasExited && p.MainModule != null &&
+                                p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidOperationException("PDFMathTranslate Desktop이 실행 중입니다. 번역 작업을 마치고 앱을 완전히 종료한 뒤 제거해 주세요.");
+                        }
+                        catch (InvalidOperationException) { throw; }
+                        catch { }
                     }
-                    catch (InvalidOperationException) { throw; }
-                    catch { }
                 }
             }
 

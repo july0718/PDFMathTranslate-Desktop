@@ -19,6 +19,7 @@ try {
         (Join-Path $PSScriptRoot 'EngineManagerTests.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Json\JsonCompat.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
+        (Join-Path $repoRoot 'src\Lifecycle\Activity\ActivityRegistry.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Process\JobObjectProcess.cs') `
         (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs')

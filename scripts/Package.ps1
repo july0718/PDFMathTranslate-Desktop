@@ -167,6 +167,8 @@ using System.Reflection;
             (Join-Path $repoRoot 'src\Lifecycle.WinForms\MaintenanceDialog.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Update\UpdateCoordinator.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Update\PackageManifest.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Activity\ActivityRegistry.cs') `
+            (Join-Path $repoRoot 'src\Lifecycle\Runtime\RuntimeManager.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Process\JobObjectProcess.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Process\Backend.cs') `
             (Join-Path $repoRoot 'src\Lifecycle\Engine\EngineManager.cs') `
