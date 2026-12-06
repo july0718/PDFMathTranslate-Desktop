@@ -666,13 +666,30 @@ public static class RepairManager
                     UpdateCoordinator.CopyFileWithRetry(s, Path.Combine(root, name));
             }
 
-            // Copy v2 app\<ver> tree if present in repair source
+            // Copy v2 app\<ver> tree if present in repair source (fallback to first app\* dir for suffixed versions)
             string normVer = UpdateCoordinator.NormalizeVersion(appVersion);
+            string resolvedAppSubdir = normVer;
             string srcAppVerDir = Path.Combine(src, Path.Combine("app", normVer));
+            if (!Directory.Exists(srcAppVerDir) || !File.Exists(Path.Combine(srcAppVerDir, "PDFMathTranslate.App.exe")))
+            {
+                string appRoot = Path.Combine(src, "app");
+                if (Directory.Exists(appRoot))
+                {
+                    foreach (string dir in Directory.GetDirectories(appRoot))
+                    {
+                        if (File.Exists(Path.Combine(dir, "PDFMathTranslate.App.exe")))
+                        {
+                            srcAppVerDir = dir;
+                            resolvedAppSubdir = Path.GetFileName(dir);
+                            break;
+                        }
+                    }
+                }
+            }
             bool hasV2App = Directory.Exists(srcAppVerDir) && File.Exists(Path.Combine(srcAppVerDir, "PDFMathTranslate.App.exe"));
             if (hasV2App)
             {
-                string destAppVerDir = Path.Combine(root, Path.Combine("app", normVer));
+                string destAppVerDir = Path.Combine(root, Path.Combine("app", resolvedAppSubdir));
                 CopyDirectorySafe(srcAppVerDir, destAppVerDir);
             }
 
@@ -692,7 +709,7 @@ public static class RepairManager
                 };
                 if (hasV2App)
                 {
-                    d["activeAppDir"] = "app/" + normVer;
+                    d["activeAppDir"] = "app/" + resolvedAppSubdir;
                     d["runtimeVersion"] = RuntimeManager.GetInstalledRuntimeVersion(root);
                 }
                 string tmp = receiptPath + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -701,7 +718,7 @@ public static class RepairManager
             }
             else if (hasV2App)
             {
-                UpdateCoordinator.UpdateReceiptAppVersionV2(root, normVer, null, "app/" + normVer, null, RuntimeManager.GetInstalledRuntimeVersion(root));
+                UpdateCoordinator.UpdateReceiptAppVersionV2(root, normVer, null, "app/" + resolvedAppSubdir, null, RuntimeManager.GetInstalledRuntimeVersion(root));
             }
             else
             {

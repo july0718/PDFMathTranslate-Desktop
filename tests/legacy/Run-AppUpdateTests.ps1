@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'HkcuGuard.ps1')
+$hkcuBefore = Get-HkcuUninstallSnapshot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $updaterExe = Join-Path $repoRoot 'build\PDFMathTranslate-Updater.exe'
@@ -40,4 +42,5 @@ try {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+Assert-HkcuUninstallUnchanged -BeforeSnapshot $hkcuBefore -ScriptName 'Run-AppUpdateTests.ps1'
 exit 0

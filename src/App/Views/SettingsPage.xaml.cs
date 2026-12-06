@@ -22,6 +22,7 @@ public partial class SettingsPage : Page
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         _viewModel.LoadFromCurrentSettings();
+        _viewModel.RefreshRollbackState();
         if (!_catalogLoaded)
         {
             _catalogLoaded = true;

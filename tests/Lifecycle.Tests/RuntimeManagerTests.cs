@@ -146,7 +146,7 @@ public sealed class RuntimeManagerTests : IDisposable
     public void IT_RT_01_AllowedDomainPolicy_EnforcesOfficialMicrosoftHosts()
     {
         Assert.True(RuntimeManager.IsAllowedRuntimeUrl("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip", false));
-        Assert.True(RuntimeManager.IsAllowedRuntimeUrl("https://dotnetcli.azureedge.net/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip", false));
+        Assert.False(RuntimeManager.IsAllowedRuntimeUrl("https://dotnetcli.azureedge.net/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip", false));
         Assert.False(RuntimeManager.IsAllowedRuntimeUrl("http://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip", false));
         Assert.False(RuntimeManager.IsAllowedRuntimeUrl("https://evil.example.com/dotnet.zip", false));
         Assert.False(RuntimeManager.IsAllowedRuntimeUrl("http://127.0.0.1:8080/desktop.zip", false));

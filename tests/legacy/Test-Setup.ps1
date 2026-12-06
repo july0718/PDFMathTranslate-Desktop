@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'HkcuGuard.ps1')
+$hkcuBefore = Get-HkcuUninstallSnapshot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $ver = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
 $setupExe = Join-Path $repoRoot "dist\PDFMathTranslate-Desktop-Setup-v$ver-win64.exe"
@@ -61,4 +63,5 @@ try {
     if (Test-Path "HKCU:\$testRegKey") { Remove-Item -LiteralPath "HKCU:\$testRegKey" -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $suite) { Remove-Item -LiteralPath $suite -Recurse -Force -ErrorAction SilentlyContinue }
 }
+Assert-HkcuUninstallUnchanged -BeforeSnapshot $hkcuBefore -ScriptName 'Test-Setup.ps1'
 exit 0

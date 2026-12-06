@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'HkcuGuard.ps1')
+$hkcuBefore = Get-HkcuUninstallSnapshot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $expectedVer = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
 $installerSrc = Join-Path $repoRoot 'installer\Install.ps1'
@@ -224,4 +226,5 @@ try {
         Remove-Item -LiteralPath $suite -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+Assert-HkcuUninstallUnchanged -BeforeSnapshot $hkcuBefore -ScriptName 'Test-Installer.ps1'
 exit 0

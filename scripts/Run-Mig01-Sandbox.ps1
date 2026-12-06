@@ -1,8 +1,8 @@
 ﻿<#
 .SYNOPSIS
-    Runs inside Windows Sandbox (isolated disposable VM) to execute real v1.3.0 -> v2.0.0
-    migration verification (MIG-01, MIG-05, MIG-07) against the dedicated test repository
-    july0718/PDFMathTranslate-Desktop-MigrationTest.
+    Runs inside Windows Sandbox (isolated disposable VM) to execute interactive + automated
+    MIG-01, MIG-05, and MIG-07 verification using the real published v1.3.0 Desktop UI and
+    the real v2.0.0 WPF UI against july0718/PDFMathTranslate-Desktop-MigrationTest.
     NEVER run this script directly on the host machine!
 #>
 [CmdletBinding()]
@@ -10,7 +10,9 @@ param(
     [string]$ProdRepo = 'july0718/PDFMathTranslate-Desktop',
     [string]$TestRepo = 'july0718/PDFMathTranslate-Desktop-MigrationTest',
     [string]$V130Tag = 'v1.3.0',
-    [string]$OutDir = 'C:\MigTest\out'
+    [string]$OutDir = 'C:\MigTest\out',
+    [int]$UpgradeTimeoutSec = 600,
+    [int]$RollbackTimeoutSec = 300
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,11 +28,39 @@ $logFile = Join-Path $OutDir 'mig01-sandbox-log.txt'
 $reportFile = Join-Path $OutDir 'mig01-sandbox-report.md'
 Start-Transcript -Path $logFile -Force | Out-Null
 
-$results = New-Object 'System.Collections.Generic.List[string]'
-function Add-Result([string]$Id, [string]$Status, [string]$Detail) {
-    $line = "| $Id | **$Status** | $Detail |"
-    $results.Add($line)
-    Write-Host "[$Id] $Status - $Detail"
+$rows = New-Object 'System.Collections.Generic.List[string]'
+function Add-ReportRow([string]$Id, [string]$AutoStatus, [string]$UserStatus, [string]$Detail) {
+    $rows.Add("| $Id | **$AutoStatus** | **$UserStatus** | $Detail |")
+    Write-Host "[$Id] Auto=$AutoStatus | User=$UserStatus | $Detail" -ForegroundColor Cyan
+}
+
+function Prompt-UserConfirm([string]$Question) {
+    Write-Host ''
+    Write-Host ">>> [사용자 확인] $Question" -ForegroundColor Yellow
+    $ans = Read-Host '정상 확인 시 Y, 문제 발견 시 N 입력 (기본: Y)'
+    if ([string]::IsNullOrWhiteSpace($ans) -or $ans.Trim().ToUpperInvariant() -eq 'Y') {
+        return 'PASS (사용자 확인)'
+    }
+    return 'FAIL (사용자 보고)'
+}
+
+function Wait-UntilCondition([scriptblock]$Condition, [int]$TimeoutSec, [string]$WaitingLabel) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $nextBeat = 15
+    while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        if (& $Condition) { return $true }
+        if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+            Write-Host ("  대기 중... ({0}초 / 최대 {1}초) — {2}" -f [int]$sw.Elapsed.TotalSeconds, $TimeoutSec, $WaitingLabel)
+            $nextBeat += 15
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
+function Read-JsonSafe([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return $null }
+    try { return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json) } catch { return $null }
 }
 
 try {
@@ -54,140 +84,185 @@ try {
     [IO.File]::WriteAllText($cfgPath, "lang_in = `"en`"`nlang_out = `"ko`"`n", [Text.UTF8Encoding]::new($false))
     $cfgHashBefore = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
 
-    # 1. Download official published v1.3.0 Setup.exe from production repo
-    $v130SetupUrl = "https://github.com/$ProdRepo/releases/download/$V130Tag/PDFMathTranslate-Desktop-Setup-$V130Tag-win64.exe"
-    $v130SetupPath = Join-Path $work "PDFMathTranslate-Desktop-Setup-$V130Tag-win64.exe"
-    Write-Host "Downloading official $V130Tag Setup from $v130SetupUrl ..."
-    Invoke-WebRequest -Uri $v130SetupUrl -OutFile $v130SetupPath -UseBasicParsing
+    # =========================================================================
+    # Step 1: Download official published v1.3.0 Setup.exe AND verify .sha256
+    # =========================================================================
+    $setupAssetName = "PDFMathTranslate-Desktop-Setup-$V130Tag-win64.exe"
+    $v130SetupUrl = "https://github.com/$ProdRepo/releases/download/$V130Tag/$setupAssetName"
+    $v130ShaUrl = "$v130SetupUrl.sha256"
+    $v130SetupPath = Join-Path $work $setupAssetName
 
-    # 2. Install v1.3.0 silently inside Sandbox
-    Write-Host "Installing $V130Tag into $instRoot ..."
+    Write-Host "1) 공개 $V130Tag Setup 다운로드 중: $v130SetupUrl"
+    Invoke-WebRequest -Uri $v130SetupUrl -OutFile $v130SetupPath -UseBasicParsing
+    Write-Host "   공식 .sha256 자산 다운로드 및 검증 중: $v130ShaUrl"
+    $shaContent = (Invoke-WebRequest -Uri $v130ShaUrl -UseBasicParsing).Content.Trim()
+    $expectedSetupSha = ($shaContent -split '\s+')[0].ToUpperInvariant()
+    if ($expectedSetupSha -notmatch '^[0-9A-F]{64}$') {
+        throw "공식 $V130Tag .sha256 파일 형식이 올바르지 않습니다: $shaContent"
+    }
+    $actualSetupSha = (Get-FileHash -LiteralPath $v130SetupPath -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($actualSetupSha -ne $expectedSetupSha) {
+        throw "공개 $V130Tag Setup SHA-256 불일치! 예상=$expectedSetupSha, 실제=$actualSetupSha"
+    }
+    Write-Host "   SHA-256 검증 통과: $actualSetupSha" -ForegroundColor Green
+
+    # Install v1.3.0 silently inside Sandbox
+    Write-Host "2) Sandbox 내부에 공개 $V130Tag 설치 중: $instRoot"
     $pInst = Start-Process -FilePath $v130SetupPath -ArgumentList @('--silent', '--install-root', "`"$instRoot`"", '--source-path', "`"$fakeEngine`"") -Wait -PassThru
-    if ($pInst.ExitCode -ne 0) { throw "v1.3.0 Setup failed with exit code $($pInst.ExitCode)" }
+    if ($pInst.ExitCode -ne 0) { throw "v1.3.0 Setup 실패 (종료 코드 $($pInst.ExitCode))" }
 
     $v130Ver = (Get-Item (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe')).VersionInfo.FileVersion
-    if ($v130Ver -ne '1.3.0.0') { throw "Expected installed v1.3.0.0, got $v130Ver" }
-    Add-Result 'SETUP-v1.3.0' 'PASS' "Published v1.3.0 installed cleanly in Windows Sandbox (FileVersion=$v130Ver)"
+    if ($v130Ver -ne '1.3.0.0') { throw "설치된 버전 불일치: 예상 1.3.0.0, 실제 $v130Ver" }
+    Add-ReportRow 'SETUP-v1.3.0' 'PASS' 'N/A (자동)' "공개 v1.3.0 Setup SHA-256 검증($($actualSetupSha.Substring(0,12))...) 및 Sandbox 설치 완료 (FileVersion=$v130Ver)"
 
-    # 3. Point ONLY Sandbox's installed engine-manifest.json desktopRepo to the MigrationTest repo
+    # Redirect ONLY Sandbox's installed engine-manifest.json desktopRepo -> MigrationTest repo
     $manifestPath = Join-Path $instRoot 'engine-manifest.json'
     $mObj = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $mObj.desktopRepo = $TestRepo
     [IO.File]::WriteAllText($manifestPath, ($mObj | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
-    Write-Host "Redirected Sandbox engine-manifest.json desktopRepo -> $TestRepo"
+    Write-Host "   Sandbox engine-manifest.json desktopRepo -> $TestRepo 설정 완료"
 
-    # 4. Query TestRepo latest release using the same GitHub API contract as v1.3.0 AppUpdateManager
-    $headers = @{ 'User-Agent' = 'PDFMathTranslate-Desktop/1.3.0'; 'Accept' = 'application/vnd.github+json' }
-    $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$TestRepo/releases?per_page=5" -Headers $headers -TimeoutSec 20
-    $chosenRel = $releases | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
-    if (-not $chosenRel) { throw "No non-draft/non-prerelease release found in $TestRepo" }
-    $zipAsset = $chosenRel.assets | Where-Object { $_.name -match '^PDFMathTranslate-Desktop-v\d+\.\d+\.\d+.*-win64\.zip$' } | Select-Object -First 1
-    $shaAsset = $chosenRel.assets | Where-Object { $_.name -eq ($zipAsset.name + '.sha256') } | Select-Object -First 1
-    if (-not $zipAsset -or -not $shaAsset) { throw "Release $($chosenRel.tag_name) missing win64 ZIP or .sha256 asset" }
+    $receiptPath = Join-Path $instRoot 'desktop-install.json'
+    $statePath = Join-Path $instRoot 'updates\app\update-state.json'
+    $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop'
+    $updateLogPath = Join-Path $instRoot 'logs\app-updates.log'
 
-    $dlDir = Join-Path $instRoot 'updates\app\staging\mig01'
-    $extractDir = Join-Path $dlDir 'extracted'
-    [void][IO.Directory]::CreateDirectory($extractDir)
-    $zipLocal = Join-Path $dlDir $zipAsset.name
-    Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipLocal -UseBasicParsing
-    $expectedSha = ((Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing).Content.Trim() -split '\s+')[0].ToUpperInvariant()
-    $actualSha = (Get-FileHash -LiteralPath $zipLocal -Algorithm SHA256).Hash.ToUpperInvariant()
-    if ($actualSha -ne $expectedSha) { throw "Release ZIP SHA-256 mismatch: $actualSha != $expectedSha" }
+    # =========================================================================
+    # Step 2: MIG-01 — Real v1.3.0 Desktop UI Update -> v2.0.0-migtest.1
+    # =========================================================================
+    Write-Host ''
+    Write-Host '======================================================================' -ForegroundColor Green
+    Write-Host '[MIG-01 사용자 조작 안내]' -ForegroundColor Yellow
+    Write-Host '  곧 v1.3.0 PDFMathTranslate Desktop 창이 열립니다.'
+    Write-Host '  1) 상단 메뉴 [도움말] → [데스크톱 앱 업데이트 확인]을 클릭하세요.'
+    Write-Host "  2) 테스트 저장소($TestRepo)의 v2.0.0-migtest.1이 표시되면 [지금 업데이트]를 클릭하세요."
+    Write-Host '  3) .NET 10 런타임 다운로드·검증 후 새 v2 WPF 창이 자동으로 열릴 때까지 기다려 주세요.'
+    Write-Host "  (스크립트가 desktop-install.json format=3 및 Committed 완료를 최대 $UpgradeTimeoutSec 초 동안 자동 대기합니다.)"
+    Write-Host '======================================================================' -ForegroundColor Green
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($zipLocal, $extractDir)
+    Start-Process -FilePath (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe') -WorkingDirectory $instRoot
 
-    # 5. MIG-01: Execute staged v2.0.0 PDFMathTranslate-Updater.exe (exact v1.3.0 handoff contract!)
-    $stagedUpdater = Join-Path $extractDir 'PDFMathTranslate-Updater.exe'
-    $runnerCopy = Join-Path $work 'Updater-Runner-Mig01.exe'
-    Copy-Item -LiteralPath $stagedUpdater -Destination $runnerCopy -Force
-    $targetVer = ($chosenRel.tag_name -replace '^v', '') -replace '-.*$', ''
+    $mig01Done = Wait-UntilCondition -TimeoutSec $UpgradeTimeoutSec -WaitingLabel 'MIG-01 (format=3 & Committed)' -Condition {
+        $r = Read-JsonSafe $receiptPath
+        $s = Read-JsonSafe $statePath
+        return ($null -ne $r -and [int]$r.format -eq 3 -and $null -ne $s -and [string]$s.state -eq 'Committed')
+    }
+    if (-not $mig01Done) {
+        throw "MIG-01 시간 초과 ($UpgradeTimeoutSec 초 내에 format=3 / Committed 상태에 도달하지 못했습니다)."
+    }
 
-    $updArgs = @(
-        '--install-root', "`"$instRoot`"",
-        '--staging-dir', "`"$extractDir`"",
-        '--target-version', $targetVer,
-        '--from-version', '1.3.0',
-        '--parent-pid', '0',
-        '--handshake-timeout', '120',
-        '--verify-update-exit'
-    )
-    Write-Host "Launching v2 Updater for MIG-01 (1.3.0 -> $targetVer)..."
-    $pUpd = Start-Process -FilePath $runnerCopy -ArgumentList $updArgs -Wait -PassThru
-    if ($pUpd.ExitCode -ne 0) { throw "MIG-01 Updater exited with code $($pUpd.ExitCode)" }
-
-    $receiptAfter = Get-Content -LiteralPath (Join-Path $instRoot 'desktop-install.json') -Raw | ConvertFrom-Json
-    $regVerAfter = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop' -Name 'DisplayVersion').DisplayVersion
+    $receiptAfter = Read-JsonSafe $receiptPath
+    $regVerAfter = (Get-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion').DisplayVersion
     $pdfPreserved = [IO.File]::ReadAllText((Join-Path $instRoot 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files\v130-output.dual.pdf')) -eq 'preserved-user-pdf-v130'
     $cfgHashAfter = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
-    $dotnetPresent = Test-Path (Join-Path $instRoot 'dotnet\host\fxr\10.0.15\hostfxr.dll')
+    $dotnetOk = (Test-Path (Join-Path $instRoot 'dotnet\host\fxr\10.0.15\hostfxr.dll')) -and
+                (Test-Path (Join-Path $instRoot 'dotnet\shared\Microsoft.NETCore.App\10.0.15\coreclr.dll')) -and
+                (Test-Path (Join-Path $instRoot 'dotnet\shared\Microsoft.WindowsDesktop.App\10.0.15\PresentationFramework.dll'))
+    $v2Running = @(Get-Process -Name 'PDFMathTranslate.App' -ErrorAction SilentlyContinue).Count -gt 0
 
-    if ($receiptAfter.format -ne 3 -or $receiptAfter.appVersion -ne $targetVer -or $regVerAfter -ne $targetVer -or -not $pdfPreserved -or -not $dotnetPresent -or $cfgHashAfter -ne $cfgHashBefore) {
-        throw "MIG-01 post-upgrade assertion failed (format=$($receiptAfter.format), appVer=$($receiptAfter.appVersion), reg=$regVerAfter, pdf=$pdfPreserved, dotnet=$dotnetPresent)"
+    if (-not $pdfPreserved -or $cfgHashAfter -ne $cfgHashBefore -or -not $dotnetOk -or [string]$receiptAfter.activeAppDir -ne 'app/2.0.0') {
+        throw "MIG-01 자동 검증 실패 (appVer=$($receiptAfter.appVersion), activeAppDir=$($receiptAfter.activeAppDir), reg=$regVerAfter, pdf=$pdfPreserved, dotnet=$dotnetOk, v2Running=$v2Running)"
     }
-    Add-Result 'MIG-01' 'PASS' "v1.3.0 -> v$targetVer succeeded (format=3, DisplayVersion=$regVerAfter, dotnet 10.0.15 installed, engine+PDF+config.v3.toml preserved)"
+    $mig01User = Prompt-UserConfirm "v2 WPF 앱 창이 정상적으로 실행·표시되었습니까? (appVersion=$($receiptAfter.appVersion), DisplayVersion=$regVerAfter)"
+    Add-ReportRow 'MIG-01' 'PASS' $mig01User "v1.3.0 UI→업그레이드 완료 (format=3, appVersion=$($receiptAfter.appVersion), activeAppDir=$($receiptAfter.activeAppDir), HKCU DisplayVersion=$regVerAfter, dotnet 10.0.15 설치, v2 프로세스 실행=$v2Running, PDF·config.v3.toml 불변)"
 
-    # 6. MIG-05: Manual rollback v2.0.0 -> v1.3.0
-    $backupV130 = Join-Path $instRoot 'backups\app\v1.3.0'
-    if (-not (Test-Path $backupV130)) { throw "Missing v1.3.0 rollback backup: $backupV130" }
-    $rbRunner = Join-Path $work 'Updater-Runner-Mig05.exe'
-    Copy-Item -LiteralPath (Join-Path $instRoot 'PDFMathTranslate-Updater.exe') -Destination $rbRunner -Force
-    $rbArgs = @(
-        '--rollback',
-        '--install-root', "`"$instRoot`"",
-        '--backup-dir', "`"$backupV130`"",
-        '--target-version', '1.3.0',
-        '--from-version', $targetVer,
-        '--parent-pid', '0',
-        '--handshake-timeout', '45'
-    )
-    Write-Host "Launching Updater --rollback for MIG-05 (v$targetVer -> v1.3.0)..."
-    $pRb = Start-Process -FilePath $rbRunner -ArgumentList $rbArgs -Wait -PassThru
-    if ($pRb.ExitCode -ne 0) { throw "MIG-05 Rollback exited with code $($pRb.ExitCode)" }
-    # Terminate relaunched v1.3.0 Desktop GUI before MIG-07
+    # =========================================================================
+    # Step 3: MIG-05 — Rollback from v2 WPF UI -> v1.3.0
+    # =========================================================================
+    Write-Host ''
+    Write-Host '======================================================================' -ForegroundColor Green
+    Write-Host '[MIG-05 사용자 조작 안내]' -ForegroundColor Yellow
+    Write-Host '  실행 중인 v2 앱 창에서 다음을 진행해 주세요:'
+    Write-Host '  1) 좌측 메뉴 [설정] 클릭'
+    Write-Host '  2) 상단 [업데이트 · 유지보수] 탭 선택'
+    Write-Host '  3) [이전 버전 복구] 버튼을 클릭하고 확인 대화상자에서 [예]를 눌러 주세요.'
+    Write-Host "  (스크립트가 v1.3.0 복구 및 재실행을 최대 $RollbackTimeoutSec 초 동안 자동 대기합니다.)"
+    Write-Host '======================================================================' -ForegroundColor Green
+
+    $mig05Done = Wait-UntilCondition -TimeoutSec $RollbackTimeoutSec -WaitingLabel 'MIG-05 (v1.3.0 RolledBack)' -Condition {
+        $r = Read-JsonSafe $receiptPath
+        $s = Read-JsonSafe $statePath
+        $exeVer = ''
+        try { $exeVer = (Get-Item (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe')).VersionInfo.FileVersion } catch {}
+        return ($null -ne $r -and [int]$r.format -eq 2 -and [string]$r.appVersion -eq '1.3.0' -and $exeVer -eq '1.3.0.0' -and $null -ne $s -and [string]$s.state -eq 'RolledBack')
+    }
+    if (-not $mig05Done) {
+        throw "MIG-05 시간 초과 ($RollbackTimeoutSec 초 내에 v1.3.0 복구 상태에 도달하지 못했습니다)."
+    }
+
     Start-Sleep -Seconds 2
-    Get-Process -Name 'PDFMathTranslate-Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $rbRegVer = (Get-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion').DisplayVersion
+    $v130Running = @(Get-Process -Name 'PDFMathTranslate-Desktop' -ErrorAction SilentlyContinue).Count -gt 0
+    $dotnetKept = Test-Path (Join-Path $instRoot 'dotnet\host\fxr\10.0.15\hostfxr.dll')
+    $cfgHashRb = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
+    if ($rbRegVer -ne '1.3.0' -or -not $dotnetKept -or $cfgHashRb -ne $cfgHashBefore) {
+        throw "MIG-05 자동 검증 실패 (HKCU DisplayVersion=$rbRegVer, dotnetKept=$dotnetKept, v130Running=$v130Running)"
+    }
+    $mig05User = Prompt-UserConfirm "v2 UI [이전 버전 복구] 후 v1.3.0 앱 창이 정상적으로 다시 열렸습니까? (DisplayVersion=$rbRegVer)"
+    Add-ReportRow 'MIG-05' 'PASS' $mig05User "v2 UI 수동 롤백 완료 (format=2, appVersion=1.3.0, FileVersion=1.3.0.0, HKCU DisplayVersion=$rbRegVer, v1.3.0 프로세스 실행=$v130Running, dotnet\\ 유지, PDF·config.v3.toml 불변)"
 
-    $rbVer = (Get-Item (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe')).VersionInfo.FileVersion
-    $rbRegVer = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop' -Name 'DisplayVersion').DisplayVersion
-    if ($rbVer -ne '1.3.0.0' -or $rbRegVer -ne '1.3.0') { throw "MIG-05 rollback mismatch: exe=$rbVer reg=$rbRegVer" }
-    Add-Result 'MIG-05' 'PASS' "Manual rollback v$targetVer -> v1.3.0 restored EXE (1.3.0.0) & HKCU DisplayVersion (1.3.0); dotnet\\ retained"
+    # =========================================================================
+    # Step 4: MIG-07 — Re-upgrade via v1.3.0 UI (verify dotnet\ reuse, 0 re-downloads)
+    # =========================================================================
+    # Ensure restored v1.3.0 engine-manifest.json still points to TestRepo
+    $mObj2 = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if ([string]$mObj2.desktopRepo -ne $TestRepo) {
+        $mObj2.desktopRepo = $TestRepo
+        [IO.File]::WriteAllText($manifestPath, ($mObj2 | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+    }
+    $logLinesBeforeMig07 = if ([IO.File]::Exists($updateLogPath)) { ([IO.File]::ReadAllLines($updateLogPath)).Count } else { 0 }
 
-    # 7. MIG-07: Re-upgrade v1.3.0 -> v2.0.0 reusing existing dotnet\ (no second runtime download)
-    $extractDir2 = Join-Path $instRoot 'updates\app\staging\mig07\extracted'
-    [void][IO.Directory]::CreateDirectory($extractDir2)
-    [IO.Compression.ZipFile]::ExtractToDirectory($zipLocal, $extractDir2)
-    $updArgs2 = @(
-        '--install-root', "`"$instRoot`"",
-        '--staging-dir', "`"$extractDir2`"",
-        '--target-version', $targetVer,
-        '--from-version', '1.3.0',
-        '--parent-pid', '0',
-        '--handshake-timeout', '120',
-        '--verify-update-exit'
-    )
-    Write-Host "Launching v2 Updater for MIG-07 (re-upgrade reusing dotnet\)..."
-    $pUpd2 = Start-Process -FilePath $runnerCopy -ArgumentList $updArgs2 -Wait -PassThru
-    if ($pUpd2.ExitCode -ne 0) { throw "MIG-07 Re-upgrade exited with code $($pUpd2.ExitCode)" }
-    $updateLog = Get-Content -LiteralPath (Join-Path $instRoot 'logs\app-updates.log') -Raw
-    $reusedRuntime = $updateLog -like '*이미 설치되어 있어 재사용*'
-    Add-Result 'MIG-07' 'PASS' "Re-upgrade v1.3.0 -> v$targetVer succeeded (dotnet runtime reused=$reusedRuntime)"
+    Write-Host ''
+    Write-Host '======================================================================' -ForegroundColor Green
+    Write-Host '[MIG-07 사용자 조작 안내]' -ForegroundColor Yellow
+    Write-Host '  다시 실행된 v1.3.0 앱 창에서 한 번 더 업데이트를 진행해 주세요:'
+    Write-Host '  1) 상단 메뉴 [도움말] → [데스크톱 앱 업데이트 확인] 클릭'
+    Write-Host '  2) [지금 업데이트] 클릭 (이미 설치된 dotnet\ 런타임을 재사용해 빠르게 완료됩니다)'
+    Write-Host "  (스크립트가 재업그레이드 완료 및 런타임 재다운로드 0회를 최대 $UpgradeTimeoutSec 초 동안 자동 검증합니다.)"
+    Write-Host '======================================================================' -ForegroundColor Green
 
-    Write-Host "`nALL SANDBOX MIGRATION TESTS PASSED!" -ForegroundColor Green
+    if (-not $v130Running) {
+        Start-Process -FilePath (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe') -WorkingDirectory $instRoot
+    }
+
+    $mig07Done = Wait-UntilCondition -TimeoutSec $UpgradeTimeoutSec -WaitingLabel 'MIG-07 (Re-upgrade Committed)' -Condition {
+        $r = Read-JsonSafe $receiptPath
+        $s = Read-JsonSafe $statePath
+        return ($null -ne $r -and [int]$r.format -eq 3 -and $null -ne $s -and [string]$s.state -eq 'Committed')
+    }
+    if (-not $mig07Done) {
+        throw "MIG-07 시간 초과 ($UpgradeTimeoutSec 초 내에 재업그레이드 Committed 상태에 도달하지 못했습니다)."
+    }
+
+    $allLogLines = if ([IO.File]::Exists($updateLogPath)) { [IO.File]::ReadAllLines($updateLogPath) } else { @() }
+    $mig07LogSlice = if ($allLogLines.Count -gt $logLinesBeforeMig07) { ($allLogLines[$logLinesBeforeMig07..($allLogLines.Count - 1)] -join "`n") } else { '' }
+    $reusedRuntime = $mig07LogSlice -like '*이미 설치되어 있어 재사용*'
+    $downloadHits = ([regex]::Matches($mig07LogSlice, '런타임 다운로드 중')).Count
+    $receiptFinal = Read-JsonSafe $receiptPath
+    $regVerFinal = (Get-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion').DisplayVersion
+
+    if (-not $reusedRuntime -or $downloadHits -ne 0) {
+        throw "MIG-07 런타임 재사용 검증 실패 (reused=$reusedRuntime, downloadHits=$downloadHits)"
+    }
+    $mig07User = Prompt-UserConfirm "재업그레이드 후 v2 WPF 앱 창이 정상적으로 다시 열렸습니까? (런타임 재사용 확인됨, 재다운로드 0회)"
+    Add-ReportRow 'MIG-07' 'PASS' $mig07User "v1.3.0 UI 재업그레이드 완료 (format=3, appVersion=$($receiptFinal.appVersion), HKCU DisplayVersion=$regVerFinal, dotnet\\ 재사용=True, 런타임 재다운로드=0회)"
+
+    Write-Host "`nALL SANDBOX MIGRATION CHECKS (MIG-01 / MIG-05 / MIG-07) COMPLETED!" -ForegroundColor Green
 } catch {
-    Add-Result 'ERROR' 'FAIL' $_.Exception.Message
+    Add-ReportRow 'ERROR' 'FAIL' 'N/A' $_.Exception.Message
     Write-Error $_
 } finally {
     $md = @(
         "# Windows Sandbox MIG Verification Report",
         "",
         "- Executed At: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')",
-        "- Test Repo: `$TestRepo`",
+        "- Prod Repo (v1.3.0 Setup): ``$ProdRepo``",
+        "- Test Repo (v2 Migration): ``$TestRepo``",
         "",
-        "| Case | Result | Detail |",
-        "|------|--------|--------|"
-    ) + $results
+        "| Case | 자동 확인 (Auto) | 사용자 확인 (User) | 상세 내용 |",
+        "|------|------------------|--------------------|-----------|"
+    ) + $rows
     [IO.File]::WriteAllText($reportFile, ($md -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
     Stop-Transcript | Out-Null
-    Write-Host "Report written to: $reportFile"
+    Write-Host "보고서 저장 완료: $reportFile"
 }

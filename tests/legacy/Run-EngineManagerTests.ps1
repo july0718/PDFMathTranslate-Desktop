@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'HkcuGuard.ps1')
+$hkcuBefore = Get-HkcuUninstallSnapshot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pmt-em-runner-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -32,4 +34,5 @@ try {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+Assert-HkcuUninstallUnchanged -BeforeSnapshot $hkcuBefore -ScriptName 'Run-EngineManagerTests.ps1'
 exit 0

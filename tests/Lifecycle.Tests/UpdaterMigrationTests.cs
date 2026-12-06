@@ -485,4 +485,55 @@ class Launcher201 {
         Assert.Equal("RolledBack", UpdateCoordinator.ReadState(installRoot).State);
         Assert.Equal(prodBefore, SnapshotProdUninstallKey());
     }
+
+    [Fact]
+    public void MIG_01_SelfBuilt_SuffixedTargetVersion_200Migtest1_BehaviorPinned()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string testRegKey = @"Software\PDFMathTranslate-Desktop-MigSuffix-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        _createdTestRegKeys.Add(testRegKey);
+
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        // 1. Seed simulated v1.3.0 install
+        string installRoot = Path.Combine(_workDir, "mig01-suffix");
+        Directory.CreateDirectory(installRoot);
+        CompileMockExe(Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"), "1.3.0", BuildMockAppCode("1.3.0", true));
+        File.Copy(builtUpdater, Path.Combine(installRoot, "PDFMathTranslate-Updater.exe"), true);
+        File.WriteAllText(Path.Combine(installRoot, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(installRoot, "desktop-install.json"),
+            "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}", new UTF8Encoding(false));
+
+        // 2. Stage v2.0.0 package (engine-manifest desktopAppVersion=2.0.0, app\2.0.0\PDFMathTranslate.App.exe reporting OK|2.0.0)
+        var (rtLocalDir, rtSpec) = CreateSyntheticRuntimeZips("mig01-suffix-rt", "https://builds.dotnet.microsoft.com");
+        string stagingDir = Path.Combine(installRoot, "updates", "app", "staging", "v2.0.0-migtest.1", "extracted");
+        WriteMinimalRequiredRootFiles(stagingDir, "2.0.0", builtLauncher, builtUpdater);
+        CompileMockExe(Path.Combine(stagingDir, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+        File.WriteAllText(Path.Combine(stagingDir, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+        PackageManifest.WriteToDirectory(stagingDir, "2.0.0");
+
+        // 3. Reproduce exact v1.3.0 handoff: --target-version "2.0.0-migtest.1" (NO suffix stripping, NO --verify-update-exit)
+        string runnerExe = Path.Combine(_workDir, "runner-mig01-suffix.exe");
+        File.Copy(builtUpdater, runnerExe, true);
+        string args = "--install-root \"" + installRoot + "\" --staging-dir \"" + stagingDir + "\" --target-version \"2.0.0-migtest.1\" --from-version \"1.3.0\" --parent-pid 0 --handshake-timeout 30 --reg-subkey \"" + testRegKey + "\" --local-runtime-dir \"" + rtLocalDir + "\"";
+        using var p = Process.Start(new ProcessStartInfo(runnerExe, args) { UseShellExecute = false, CreateNoWindow = true })!;
+        Assert.True(p.WaitForExit(30000));
+        Assert.Equal(0, p.ExitCode);
+
+        // 4. Pin exact Updater behavior for suffixed --target-version:
+        //    - Receipt preserves full target-version ("2.0.0-migtest.1") in appVersion while activeAppDir resolves to "app/2.0.0"
+        //    - HKCU DisplayVersion records full target-version ("2.0.0-migtest.1")
+        //    - Major migration backup marker (.migration-keep) protects backups\app\v1.3.0
+        var receipt = JsonCompat.DeserializeDictionary(File.ReadAllText(Path.Combine(installRoot, "desktop-install.json"), Encoding.UTF8));
+        Assert.Equal("3", Convert.ToString(receipt["format"]));
+        Assert.Equal("2.0.0-migtest.1", Convert.ToString(receipt["appVersion"]));
+        Assert.Equal("1.3.0", Convert.ToString(receipt["previousAppVersion"]));
+        Assert.Equal("app/2.0.0", Convert.ToString(receipt["activeAppDir"]));
+        Assert.Equal("v2.10.2", Convert.ToString(receipt["activeTag"]));
+        Assert.Equal("2.0.0-migtest.1", InstallRegistry.ReadDisplayVersion(testRegKey));
+        Assert.True(File.Exists(Path.Combine(installRoot, "backups", "app", "v1.3.0", ".migration-keep")));
+        Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
+    }
 }

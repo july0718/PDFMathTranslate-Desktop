@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PDFMathTranslate.App.Services;
@@ -136,6 +138,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _errorMessage = string.Empty;
     [ObservableProperty] private bool _hasError;
 
+    // App update & rollback maintenance
+    [ObservableProperty] private string _currentAppVersionDisplay = string.Empty;
+    [ObservableProperty] private string _previousBackupVersion = string.Empty;
+    [ObservableProperty] private string _rollbackSummary = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RollbackToPreviousVersionCommand))]
+    private bool _hasPreviousBackup;
+
+    private string? _previousBackupDir;
     private LegacyConfigImport? _lastPreview;
 
     public SettingsViewModel(
@@ -157,6 +169,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadFromCurrentSettings();
         RecalculateRateLimit();
         DetectOfflineAssets();
+        RefreshRollbackState();
 
         if (autoDetectLegacyConfig && string.IsNullOrWhiteSpace(LegacyConfigPath))
         {
@@ -671,6 +684,92 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (typeName.Equals("float", StringComparison.OrdinalIgnoreCase) && double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d))
             return JsonDocument.Parse(d.ToString(System.Globalization.CultureInfo.InvariantCulture)).RootElement.Clone();
         return JsonDocument.Parse(JsonSerializer.Serialize(raw)).RootElement.Clone();
+    }
+
+    public void RefreshRollbackState()
+    {
+        CurrentAppVersionDisplay = "v" + _shellContext.AppVersion;
+        try
+        {
+            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, EngineManager.DefaultDesktopRepo);
+            _previousBackupDir = mgr.GetPreviousBackupDir(out string prevVer);
+            PreviousBackupVersion = prevVer ?? string.Empty;
+            HasPreviousBackup = !string.IsNullOrEmpty(_previousBackupDir) && Directory.Exists(_previousBackupDir);
+            RollbackSummary = HasPreviousBackup
+                ? $"복구 가능한 이전 버전 백업이 감지되었습니다: {PreviousBackupVersion} ({_previousBackupDir})"
+                : "복구 가능한 이전 버전 백업이 없습니다.";
+        }
+        catch
+        {
+            _previousBackupDir = null;
+            PreviousBackupVersion = string.Empty;
+            HasPreviousBackup = false;
+            RollbackSummary = "이전 버전 백업 상태를 확인할 수 없습니다.";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasPreviousBackup))]
+    private void RollbackToPreviousVersion()
+    {
+        ClearError();
+        RefreshRollbackState();
+        if (!HasPreviousBackup || string.IsNullOrEmpty(_previousBackupDir))
+        {
+            SetError("복구할 이전 버전 백업 폴더를 찾을 수 없습니다.");
+            return;
+        }
+
+        if (!ActivityRegistry.EnsureIdle(_shellContext.InstallRoot, _shellContext.UserDataRoot, out string? busyReason))
+        {
+            SetError($"번역 작업이 진행 중이어서 이전 버전으로 복구할 수 없습니다: {busyReason}");
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            $"이전 버전({PreviousBackupVersion})으로 복구하시겠습니까?\n\n현재 앱이 종료되고 복구가 완료되면 {PreviousBackupVersion} 버전이 자동으로 실행됩니다. (엔진·번역 결과물·사용자 설정은 보존됩니다.)",
+            "이전 버전 복구",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, EngineManager.DefaultDesktopRepo);
+            mgr.LaunchUpdaterForRollback(_previousBackupDir, PreviousBackupVersion, Environment.ProcessId);
+            Application.Current?.Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            SetError($"이전 버전 복구 실행 실패: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenMaintenanceManager()
+    {
+        ClearError();
+        try
+        {
+            string updaterExe = Path.Combine(_shellContext.InstallRoot, "PDFMathTranslate-Updater.exe");
+            if (!File.Exists(updaterExe))
+            {
+                SetError($"유지보수 실행기를 찾을 수 없습니다: {updaterExe}");
+                return;
+            }
+            Process.Start(new ProcessStartInfo(updaterExe, $"--maintenance --install-root \"{_shellContext.InstallRoot}\"")
+            {
+                UseShellExecute = false,
+                WorkingDirectory = _shellContext.InstallRoot
+            });
+            StatusMessage = "유지보수 관리자를 열었습니다.";
+        }
+        catch (Exception ex)
+        {
+            SetError($"유지보수 관리자 실행 실패: {ex.Message}");
+        }
     }
 
     private void ClearError() { HasError = false; ErrorMessage = string.Empty; }

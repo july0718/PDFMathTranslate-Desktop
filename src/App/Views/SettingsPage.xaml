@@ -265,6 +265,38 @@
                                TextWrapping="Wrap" />
                 </StackPanel>
             </TabItem>
+
+            <!-- Tab 5: App Update, Rollback & Maintenance -->
+            <TabItem Header="업데이트 · 유지보수">
+                <StackPanel Margin="12" MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="데스크톱 앱 버전 및 이전 버전 복구" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBlock FontSize="13" Margin="0,0,0,6">
+                        <Run Text="현재 앱 버전: " />
+                        <Run Text="{Binding CurrentAppVersionDisplay, Mode=OneWay}" FontWeight="SemiBold" />
+                    </TextBlock>
+                    <TextBlock Text="{Binding RollbackSummary}"
+                               FontSize="12"
+                               Opacity="0.85"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,14" />
+
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <ui:Button Content="이전 버전 복구"
+                                   Appearance="Primary"
+                                   Margin="0,0,8,4"
+                                   Command="{Binding RollbackToPreviousVersionCommand}" />
+                        <ui:Button Content="유지보수 관리자 열기"
+                                   Appearance="Secondary"
+                                   Margin="0,0,0,4"
+                                   Command="{Binding OpenMaintenanceManagerCommand}" />
+                    </WrapPanel>
+
+                    <TextBlock Text="이전 버전으로 복구해도 번역 엔진, 번역된 PDF 결과물, 사용자 설정(userdata, config.v3.toml) 및 .NET 런타임은 안전하게 보존됩니다."
+                               FontSize="12"
+                               Opacity="0.75"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </TabItem>
         </TabControl>
 
         <TextBlock Grid.Row="3" Margin="0,8,0,0" Text="{Binding StatusMessage}" FontSize="12" Foreground="ForestGreen" />

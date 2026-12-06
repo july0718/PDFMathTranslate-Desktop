@@ -55,8 +55,7 @@ public static class RuntimeManager
 
     public static readonly string[] AllowedRuntimeHosts = new[]
     {
-        "builds.dotnet.microsoft.com",
-        "dotnetcli.azureedge.net"
+        "builds.dotnet.microsoft.com"
     };
 
     private static readonly Regex UnsafeZipRegex = new Regex(
