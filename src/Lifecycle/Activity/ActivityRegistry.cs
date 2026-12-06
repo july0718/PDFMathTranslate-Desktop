@@ -135,7 +135,7 @@ public sealed class ActivityRegistry : IDisposable
                 bool acquired = false;
                 try
                 {
-                    acquired = mutex.WaitOne(0, false);
+                    acquired = mutex.WaitOne(50, false);
                 }
                 catch (AbandonedMutexException)
                 {

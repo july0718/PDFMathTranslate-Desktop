@@ -30,7 +30,8 @@ public partial class App : Application
         try
         {
             _bootstrapper = Bootstrapper.Create(e.Args);
-            _isHeadlessProbe = !string.IsNullOrWhiteSpace(_bootstrapper.ProbeShellOutputPath);
+            _isHeadlessProbe = !string.IsNullOrWhiteSpace(_bootstrapper.ProbeShellOutputPath)
+                || !string.IsNullOrWhiteSpace(_bootstrapper.VerifyUpdateOutputPath);
             _redactor = _bootstrapper.Services.GetRequiredService<LogRedactor>();
             _logger = _bootstrapper.Services.GetRequiredService<ILogger<App>>();
 
@@ -52,14 +53,33 @@ public partial class App : Application
             MainWindow = mainWindow;
 
             string? probeOut = _bootstrapper.ProbeShellOutputPath;
+            string? verifyOut = _bootstrapper.VerifyUpdateOutputPath;
+            bool verifyExit = _bootstrapper.VerifyUpdateExit;
+
+            if (!string.IsNullOrWhiteSpace(verifyOut))
+            {
+                mainWindow.ContentRendered += (_, _) =>
+                {
+                    try
+                    {
+                        WriteFileAtomic(verifyOut, $"OK|{_bootstrapper.AppVersion}");
+                    }
+                    finally
+                    {
+                        if (verifyExit)
+                        {
+                            Shutdown(0);
+                        }
+                    }
+                };
+            }
+
             if (!string.IsNullOrWhiteSpace(probeOut))
             {
                 mainWindow.ContentRendered += (_, _) =>
                 {
                     try
                     {
-                        string? dir = Path.GetDirectoryName(probeOut);
-                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                         string payload = string.Join(Environment.NewLine, new[]
                         {
                             "STATUS=OK",
@@ -70,7 +90,7 @@ public partial class App : Application
                             $"INSTALL_ROOT={_bootstrapper.InstallRoot}",
                             $"MUTEX={_bootstrapper.SingleInstanceMutexName}"
                         });
-                        File.WriteAllText(probeOut, payload, new UTF8Encoding(false));
+                        WriteFileAtomic(probeOut, payload);
                     }
                     finally
                     {
@@ -81,7 +101,7 @@ public partial class App : Application
 
             mainWindow.Show();
 
-            if (_bootstrapper.IsFirstRun && string.IsNullOrWhiteSpace(probeOut))
+            if (_bootstrapper.IsFirstRun && string.IsNullOrWhiteSpace(probeOut) && !verifyExit)
             {
                 var wizard = new FirstRunWizard(
                     _bootstrapper.Services.GetRequiredService<ShellContext>(),
@@ -99,6 +119,16 @@ public partial class App : Application
         catch (Exception ex)
         {
             LogUnhandledException("Startup", ex, isTerminating: true);
+            string? verifyOut = _bootstrapper?.VerifyUpdateOutputPath;
+            if (!string.IsNullOrWhiteSpace(verifyOut))
+            {
+                try
+                {
+                    string safeMsg = _redactor.Redact(ex.Message).Replace("\r", " ").Replace("\n", " ");
+                    WriteFileAtomic(verifyOut, $"FAIL|{safeMsg}");
+                }
+                catch { }
+            }
             if (!_isHeadlessProbe)
             {
                 string safeMsg = _redactor.Redact(ex.Message);
@@ -179,6 +209,18 @@ public partial class App : Application
 
     public static string FormatRedactedException(Exception ex, LogRedactor redactor)
         => redactor.Redact(ex.ToString());
+
+    private static void WriteFileAtomic(string path, string content)
+    {
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, content, new UTF8Encoding(false));
+        if (File.Exists(path))
+            File.Replace(tmp, path, null);
+        else
+            File.Move(tmp, path);
+    }
 
     protected override async void OnExit(ExitEventArgs e)
     {

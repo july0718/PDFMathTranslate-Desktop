@@ -38,6 +38,8 @@ public sealed class Bootstrapper : IAsyncDisposable
     public string AppVersion { get; }
     public string SingleInstanceMutexName { get; }
     public string? ProbeShellOutputPath { get; }
+    public string? VerifyUpdateOutputPath { get; }
+    public bool VerifyUpdateExit { get; }
     public bool IsFirstRun { get; }
 
     private Bootstrapper(
@@ -47,6 +49,8 @@ public sealed class Bootstrapper : IAsyncDisposable
         string appVersion,
         string singleInstanceMutexName,
         string? probeShellOutputPath,
+        string? verifyUpdateOutputPath,
+        bool verifyUpdateExit,
         bool isFirstRun)
     {
         _host = host;
@@ -55,6 +59,8 @@ public sealed class Bootstrapper : IAsyncDisposable
         AppVersion = appVersion;
         SingleInstanceMutexName = singleInstanceMutexName;
         ProbeShellOutputPath = probeShellOutputPath;
+        VerifyUpdateOutputPath = verifyUpdateOutputPath;
+        VerifyUpdateExit = verifyUpdateExit;
         IsFirstRun = isFirstRun;
     }
 
@@ -63,6 +69,8 @@ public sealed class Bootstrapper : IAsyncDisposable
         string installRoot = ResolveInstallRoot(args);
         (string userDataRoot, bool isCustomUserDataRoot) = ResolveUserDataRoot(args, installRoot);
         string? probeOut = GetArgValue(args, "--probe-shell");
+        string? verifyOut = GetArgValue(args, "--verify-update");
+        bool verifyExit = args.Any(a => string.Equals(a, "--verify-update-exit", StringComparison.OrdinalIgnoreCase));
         string appVersion = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
@@ -223,7 +231,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<MainWindow>();
 
         IHost host = builder.Build();
-        return new Bootstrapper(host, installRoot, userDataRoot, appVersion, mutexName, probeOut, isFirstRun);
+        return new Bootstrapper(host, installRoot, userDataRoot, appVersion, mutexName, probeOut, verifyOut, verifyExit, isFirstRun);
     }
 
     public bool TryAcquireSingleInstance()

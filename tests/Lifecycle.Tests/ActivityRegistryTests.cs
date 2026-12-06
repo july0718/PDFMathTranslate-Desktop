@@ -68,17 +68,17 @@ public sealed class ActivityRegistryTests
         try
         {
             string mutexName = ActivityRegistry.ComputeMutexName(tempRoot);
+            using var keepKernelHandle = new Mutex(false, mutexName);
             using var acquiredEvent = new ManualResetEventSlim(false);
             var abandoner = new Thread(() =>
             {
-                var m = new Mutex(false, mutexName);
-                m.WaitOne();
+                keepKernelHandle.WaitOne();
                 acquiredEvent.Set();
                 // Intentionally exit thread without calling ReleaseMutex() -> OS marks mutex abandoned.
             });
             abandoner.Start();
             Assert.True(acquiredEvent.Wait(5000));
-            abandoner.Join(5000);
+            Assert.True(abandoner.Join(5000));
 
             // EnsureIdle must catch AbandonedMutexException, release it, and report idle
             Assert.True(ActivityRegistry.EnsureIdle(tempRoot, userData, out string? r1));
