@@ -545,4 +545,57 @@ for i in range(1, 50000):
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task SqliteJobStore_WritesJobGlossariesOnlyOnceOnInitialInsert()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pmt-glonce-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new SqliteJobStore(tempDir);
+            await store.InitializeAsync(CancellationToken.None);
+
+            string glossaryPath = Path.Combine(tempDir, "terms.csv");
+            var payload = new PersistedJobPayload(new TranslationOptions { GlossaryPaths = new[] { glossaryPath } });
+            string optionsJson = JsonSerializer.Serialize(payload);
+
+            var snap = new TranslationJobSnapshot(
+                Id: "20261206-155000-gl01",
+                Attempt: 1,
+                ParentId: null,
+                State: JobState.Queued,
+                Priority: 0,
+                InputPath: Path.Combine(tempDir, "in.pdf"),
+                InputSize: 256,
+                InputModifiedUtc: DateTimeOffset.UtcNow,
+                InputPageCount: 2,
+                OutputFolder: tempDir,
+                EngineTag: "v2.10.2",
+                ProviderProfileId: SettingsService.DefaultSiliconFlowProfileId,
+                ProviderEngineType: "SiliconFlowFree",
+                ProviderDisplayName: "SiliconFlow Free",
+                EnqueuedAt: DateTimeOffset.UtcNow,
+                StartedAt: null,
+                FinishedAt: null,
+                ProgressOverall: 0.0,
+                ProgressStage: null,
+                Error: null,
+                Result: null,
+                OptionsJson: optionsJson);
+
+            await store.UpsertAsync(snap, optionsJson, CancellationToken.None);
+            // Subsequent progress/state upserts must NOT delete or duplicate job_glossaries
+            await store.UpsertAsync(snap with { State = JobState.Running, ProgressOverall = 50.0 }, "{}", CancellationToken.None);
+            await store.UpsertAsync(snap with { State = JobState.Completed, ProgressOverall = 100.0 }, optionsJson, CancellationToken.None);
+
+            IReadOnlyList<string> recorded = await store.ListJobGlossariesAsync(snap.Id, CancellationToken.None);
+            Assert.Single(recorded);
+            Assert.Equal(glossaryPath, recorded[0]);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

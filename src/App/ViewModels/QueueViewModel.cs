@@ -21,11 +21,14 @@ public sealed record QueueItemViewModel(
     string ProviderDisplayName,
     string OutputFolder,
     string? ErrorSummary,
+    string? ErrorDetail,
     string JobLogPath)
 {
     public bool CanCancel => State is JobState.Queued or JobState.Starting or JobState.Running;
     public bool CanRetry => State is JobState.Failed or JobState.Cancelled or JobState.Interrupted;
     public bool CanMoveToTop => State == JobState.Queued;
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorSummary);
+    public bool HasErrorDetail => !string.IsNullOrWhiteSpace(ErrorDetail);
 }
 
 /// <summary>
@@ -103,7 +106,8 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
                 Priority: s.Priority,
                 ProviderDisplayName: s.ProviderDisplayName,
                 OutputFolder: s.OutputFolder,
-                ErrorSummary: s.Error?.Detail,
+                ErrorSummary: ErrorMessageLocalizer.FormatSummary(s.Error),
+                ErrorDetail: ErrorMessageLocalizer.FormatDetail(s.Error),
                 JobLogPath: Path.Combine(_jobsWorkRoot, s.Id, "job.log")));
         }
 

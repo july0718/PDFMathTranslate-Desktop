@@ -187,7 +187,13 @@ public sealed class Bootstrapper : IAsyncDisposable
             sp.GetRequiredService<IUiRefreshTimer>(),
             jobsWorkRoot));
         builder.Services.AddSingleton<HistoryViewModel>();
-        builder.Services.AddSingleton(sp => new GlossaryService(userDataRoot, sp.GetRequiredService<SettingsService>()));
+        builder.Services.AddSingleton(sp => new GlossaryService(
+            userDataRoot,
+            sp.GetRequiredService<SettingsService>(),
+            deleteManagedFileAction: path => Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                path,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin)));
         builder.Services.AddSingleton<GlossaryViewModel>();
         builder.Services.AddSingleton(sp => new ProviderCatalogService(
             userDataRoot,

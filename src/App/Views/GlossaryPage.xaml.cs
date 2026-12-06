@@ -29,4 +29,26 @@ public partial class GlossaryPage : Page
             await _viewModel.RegisterExternalFileAsync(dialog.FileName);
         }
     }
+
+    private async void OnDeleteSelectedGlossaryClick(object sender, RoutedEventArgs e)
+    {
+        var selected = _viewModel.SelectedGlossary;
+        if (selected is null) return;
+
+        string prompt = selected.IsManagedInUserData
+            ? $"용어집 '{selected.Name}'을(를) 제거할까요?\n\n앱이 관리하는 CSV 파일은 휴지통으로 이동됩니다.\n{selected.FilePath}"
+            : $"외부 용어집 '{selected.Name}'을(를) 목록에서 제거할까요?\n\n원본 파일은 삭제되지 않고 유지됩니다.\n{selected.FilePath}";
+
+        MessageBoxResult confirm = MessageBox.Show(
+            prompt,
+            "용어집 제거 확인",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+
+        if (confirm == MessageBoxResult.Yes)
+        {
+            await _viewModel.DeleteSelectedGlossaryAsync();
+        }
+    }
 }

@@ -74,6 +74,8 @@ public sealed partial class TranslateViewModel : ObservableObject
     private ITranslationSession? _activeSession;
     private string? _activeQueueJobId;
     private int _queueProgressDirty;
+    private Guid? _selectedProfileId;
+    private bool _isSyncingSettings;
 
     public event Action<string, string, bool>? NotificationRequested;
 
@@ -89,6 +91,14 @@ public sealed partial class TranslateViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartTranslationCommand))]
     private ProviderProfile? _selectedSavedProfile;
+
+    partial void OnSelectedSavedProfileChanged(ProviderProfile? value)
+    {
+        if (!_isSyncingSettings && value is not null)
+        {
+            _selectedProfileId = value.Id;
+        }
+    }
 
     // Advanced options (06_FEATURE_MAPPING.md A-items; watermark_output_mode F-03 & table_model F-04 excluded)
     [ObservableProperty] private bool _autoExtractGlossary = true;
@@ -276,44 +286,143 @@ public sealed partial class TranslateViewModel : ObservableObject
     {
         AppSettings cur = _settingsService.Current;
 
-        Guid? prevProfileId = SelectedSavedProfile?.Id;
-        SavedProfiles.Clear();
-        foreach (ProviderProfile p in cur.Providers)
-        {
-            SavedProfiles.Add(p);
-        }
-        SelectedSavedProfile = (prevProfileId.HasValue ? SavedProfiles.FirstOrDefault(p => p.Id == prevProfileId.Value) : null)
-            ?? SavedProfiles.FirstOrDefault(p => p.Id == cur.Translation.DefaultProviderProfileId)
-            ?? SavedProfiles.FirstOrDefault();
+        // Preserve user's explicit selection if that profile still exists; otherwise use DefaultProviderProfileId.
+        Guid? targetProfileId = (_selectedProfileId.HasValue && cur.Providers.Any(p => p.Id == _selectedProfileId.Value))
+            ? _selectedProfileId.Value
+            : (cur.Translation.DefaultProviderProfileId is Guid defId && cur.Providers.Any(p => p.Id == defId)
+                ? defId
+                : cur.Providers.FirstOrDefault()?.Id);
 
-        // Sync managed glossaries from settings.glossaries, preserving user's manual selection
-        // unless a glossary is newly added or its EnabledByDefault flag changed in Settings/GlossaryPage.
-        var prevGlossaries = ManagedGlossaries.ToDictionary(
-            g => NormalizePathSafe(g.Path),
-            g => g,
-            StringComparer.OrdinalIgnoreCase);
-
-        ManagedGlossaries.Clear();
-        foreach (GlossaryInfo info in cur.Glossaries)
+        _isSyncingSettings = true;
+        try
         {
-            if (string.IsNullOrWhiteSpace(info.Path)) continue;
-            string norm = NormalizePathSafe(info.Path);
-            bool isSelected = info.EnabledByDefault;
-            if (prevGlossaries.TryGetValue(norm, out SelectableGlossaryItem? existing) &&
-                existing.LastEnabledByDefault == info.EnabledByDefault)
+            // Sync SavedProfiles IN PLACE (no Clear()) so WPF ComboBox never loses/jumps its selection
+            // when a new profile is added or imported in Settings.
+            var incomingIds = new HashSet<Guid>(cur.Providers.Select(p => p.Id));
+            for (int i = SavedProfiles.Count - 1; i >= 0; i--)
             {
-                isSelected = existing.IsSelected;
+                if (!incomingIds.Contains(SavedProfiles[i].Id))
+                {
+                    SavedProfiles.RemoveAt(i);
+                }
             }
-            ManagedGlossaries.Add(new SelectableGlossaryItem(
-                info.Id,
-                string.IsNullOrWhiteSpace(info.Name) ? Path.GetFileNameWithoutExtension(norm) : info.Name,
-                norm,
-                isSelected,
-                File.Exists(norm),
-                info.EnabledByDefault));
+
+            for (int i = 0; i < cur.Providers.Count; i++)
+            {
+                ProviderProfile incoming = cur.Providers[i];
+                if (i < SavedProfiles.Count && SavedProfiles[i].Id == incoming.Id)
+                {
+                    if (!ReferenceEquals(SavedProfiles[i], incoming))
+                    {
+                        SavedProfiles[i] = incoming;
+                    }
+                }
+                else
+                {
+                    int existingIdx = -1;
+                    for (int j = i + 1; j < SavedProfiles.Count; j++)
+                    {
+                        if (SavedProfiles[j].Id == incoming.Id)
+                        {
+                            existingIdx = j;
+                            break;
+                        }
+                    }
+                    if (existingIdx >= 0)
+                    {
+                        SavedProfiles.Move(existingIdx, i);
+                        if (!ReferenceEquals(SavedProfiles[i], incoming))
+                        {
+                            SavedProfiles[i] = incoming;
+                        }
+                    }
+                    else
+                    {
+                        SavedProfiles.Insert(i, incoming);
+                    }
+                }
+            }
+
+            ProviderProfile? target = targetProfileId.HasValue
+                ? SavedProfiles.FirstOrDefault(p => p.Id == targetProfileId.Value)
+                : SavedProfiles.FirstOrDefault();
+            SelectedSavedProfile = target;
+            _selectedProfileId = target?.Id;
+            // Ensure WPF ComboBox re-syncs even if reference equality matched the old backing value
+            OnPropertyChanged(nameof(SelectedSavedProfile));
+
+            // Sync ManagedGlossaries IN PLACE so concurrent readers never observe an empty mid-Clear list,
+            // preserving user's manual checkbox state unless EnabledByDefault changed in Settings/GlossaryPage.
+            var desiredList = new List<(GlossaryInfo Info, string NormPath)>();
+            var desiredPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (GlossaryInfo info in cur.Glossaries)
+            {
+                if (string.IsNullOrWhiteSpace(info.Path)) continue;
+                string norm = NormalizePathSafe(info.Path);
+                if (desiredPaths.Add(norm))
+                {
+                    desiredList.Add((info, norm));
+                }
+            }
+
+            for (int i = ManagedGlossaries.Count - 1; i >= 0; i--)
+            {
+                if (!desiredPaths.Contains(NormalizePathSafe(ManagedGlossaries[i].Path)))
+                {
+                    ManagedGlossaries.RemoveAt(i);
+                }
+            }
+
+            for (int i = 0; i < desiredList.Count; i++)
+            {
+                var (info, norm) = desiredList[i];
+                string displayName = string.IsNullOrWhiteSpace(info.Name) ? Path.GetFileNameWithoutExtension(norm) : info.Name;
+                bool exists = File.Exists(norm);
+
+                int existingIdx = -1;
+                for (int j = 0; j < ManagedGlossaries.Count; j++)
+                {
+                    if (string.Equals(NormalizePathSafe(ManagedGlossaries[j].Path), norm, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingIdx = j;
+                        break;
+                    }
+                }
+
+                if (existingIdx >= 0)
+                {
+                    SelectableGlossaryItem existing = ManagedGlossaries[existingIdx];
+                    bool keepSelected = existing.LastEnabledByDefault == info.EnabledByDefault
+                        ? existing.IsSelected
+                        : info.EnabledByDefault;
+
+                    if (existingIdx != i)
+                    {
+                        ManagedGlossaries.Move(existingIdx, i);
+                    }
+
+                    if (existing.Name != displayName ||
+                        existing.Exists != exists ||
+                        existing.LastEnabledByDefault != info.EnabledByDefault)
+                    {
+                        ManagedGlossaries[i] = new SelectableGlossaryItem(
+                            info.Id, displayName, norm, keepSelected, exists, info.EnabledByDefault);
+                    }
+                }
+                else
+                {
+                    ManagedGlossaries.Insert(i, new SelectableGlossaryItem(
+                        info.Id, displayName, norm, info.EnabledByDefault, exists, info.EnabledByDefault));
+                }
+            }
+
+            OnPropertyChanged(nameof(HasManagedGlossaries));
+            OnPropertyChanged(nameof(HasNoManagedGlossaries));
         }
-        OnPropertyChanged(nameof(HasManagedGlossaries));
-        OnPropertyChanged(nameof(HasNoManagedGlossaries));
+        finally
+        {
+            _isSyncingSettings = false;
+        }
     }
 
     public void AttachGlossary(string filePath)

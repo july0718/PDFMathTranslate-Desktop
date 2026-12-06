@@ -32,6 +32,7 @@ public enum ErrorCode
     ActivityBusy,
     OptionsInvalid,
     ProviderInvalid,
+    InvalidProviderField,
     ArgInvalid,
     Unexpected
 }

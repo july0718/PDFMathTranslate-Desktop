@@ -88,6 +88,15 @@ public sealed class SqliteJobStore : IJobStore
             await conn.OpenAsync(ct).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
+            bool isNewJob;
+            await using (var existsCmd = conn.CreateCommand())
+            {
+                existsCmd.Transaction = tx;
+                existsCmd.CommandText = "SELECT 1 FROM jobs WHERE id = $id LIMIT 1;";
+                existsCmd.Parameters.AddWithValue("$id", job.Id);
+                isNewJob = await existsCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is null;
+            }
+
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
@@ -182,16 +191,11 @@ public sealed class SqliteJobStore : IJobStore
                 }
             }
 
-            // Persist attached glossary paths into job_glossaries
-            IReadOnlyList<string> glossaryPaths = ExtractGlossaryPaths(optionsJson);
-            if (glossaryPaths.Count > 0)
+            // Persist attached glossary paths into job_glossaries strictly ONCE on initial job registration
+            // (never DELETE/INSERT on subsequent progress/state UpsertAsync calls).
+            if (isNewJob)
             {
-                await using var delG = conn.CreateCommand();
-                delG.Transaction = tx;
-                delG.CommandText = "DELETE FROM job_glossaries WHERE job_id = $id;";
-                delG.Parameters.AddWithValue("$id", job.Id);
-                await delG.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
+                IReadOnlyList<string> glossaryPaths = ExtractGlossaryPaths(optionsJson);
                 foreach (string gp in glossaryPaths)
                 {
                     await using var insG = conn.CreateCommand();

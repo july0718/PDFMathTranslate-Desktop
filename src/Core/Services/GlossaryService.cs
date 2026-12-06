@@ -24,14 +24,19 @@ public sealed class GlossaryService
     private readonly string _glossariesDir;
     private readonly string _indexPath;
     private readonly SettingsService? _settingsService;
+    private readonly Action<string> _deleteManagedFileAction;
 
     public string GlossariesDirectory => _glossariesDir;
 
-    public GlossaryService(string userDataRoot, SettingsService? settingsService = null)
+    public GlossaryService(
+        string userDataRoot,
+        SettingsService? settingsService = null,
+        Action<string>? deleteManagedFileAction = null)
     {
         _glossariesDir = Path.Combine(Path.GetFullPath(userDataRoot), "glossaries");
         _indexPath = Path.Combine(_glossariesDir, "external-index.json");
         _settingsService = settingsService;
+        _deleteManagedFileAction = deleteManagedFileAction ?? File.Delete;
     }
 
     public IReadOnlyList<GlossaryFileRecord> ListGlossaries()
@@ -176,7 +181,7 @@ public sealed class GlossaryService
         bool isManaged = IsPathInManagedDir(full);
         if (isManaged && deleteManagedFile && File.Exists(full))
         {
-            File.Delete(full);
+            _deleteManagedFileAction(full);
         }
 
         if (_settingsService is not null)

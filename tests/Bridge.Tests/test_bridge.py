@@ -59,6 +59,7 @@ from pdf2zh_next.config.model import _FieldInfo
 class _OpenAISettings:
     model_fields = {
         "translate_engine_type": _FieldInfo(str, "OpenAI"),
+        "support_llm": _FieldInfo(str, "yes"),
         "openai_api_key": _FieldInfo(str, None, "API Key", required=True),
         "openai_model": _FieldInfo(str, "gpt-4o-mini", "Model"),
     }
@@ -66,17 +67,29 @@ class _OpenAISettings:
 class _SiliconFlowFreeSettings:
     model_fields = {
         "translate_engine_type": _FieldInfo(str, "SiliconFlowFree"),
+        "support_llm": _FieldInfo(str, "yes"),
+        "siliconflow_free_enable_json_mode": _FieldInfo(bool, False, "JSON Mode"),
+    }
+
+class _CLITranslatorSettings:
+    model_fields = {
+        "translate_engine_type": _FieldInfo(str, "CLITranslator"),
+        "support_llm": _FieldInfo(str, "no"),
+        "clitranslator_command": _FieldInfo(str, "", "CLI Command"),
     }
 
 class _Meta:
-    def __init__(self, engine_type, name, model):
+    def __init__(self, engine_type, name, model, cli_flag_name, cli_detail_field_name):
         self.translate_engine_type = engine_type
         self.name = name
         self.setting_model_type = model
+        self.cli_flag_name = cli_flag_name
+        self.cli_detail_field_name = cli_detail_field_name
 
 TRANSLATION_ENGINE_METADATA = [
-    _Meta("SiliconFlowFree", "SiliconFlow Free", _SiliconFlowFreeSettings),
-    _Meta("OpenAI", "OpenAI", _OpenAISettings),
+    _Meta("SiliconFlowFree", "SiliconFlow Free", _SiliconFlowFreeSettings, "siliconflowfree", "siliconflowfree_detail"),
+    _Meta("OpenAI", "OpenAI", _OpenAISettings, "openai", "openai_detail"),
+    _Meta("CLITranslator", "CLITranslator", _CLITranslatorSettings, "clitranslator", "clitranslator_detail"),
 ]
 """,
     )
@@ -246,6 +259,9 @@ class BridgeProtocolTests(unittest.TestCase):
             self.assertIn("SiliconFlowFree", provider_types)
             self.assertIn("OpenAI", provider_types)
             openai = next(p for p in desc["providers"] if p["engineType"] == "OpenAI")
+            openai_field_names = {f["name"] for f in openai["fields"]}
+            self.assertNotIn("support_llm", openai_field_names)
+            self.assertNotIn("translate_engine_type", openai_field_names)
             key_field = next(f for f in openai["fields"] if f["name"] == "openai_api_key")
             self.assertTrue(key_field["isSecret"])
             opt_names = {o["name"] for o in desc["optionFields"]}
@@ -273,7 +289,7 @@ class BridgeProtocolTests(unittest.TestCase):
             self.assertEqual(imp1["langIn"], "en")
             self.assertEqual(imp1["langOut"], "ko")
             self.assertEqual(imp1["qps"], 6)
-            self.assertEqual(imp1["selectedService"], "openai")
+            self.assertEqual(imp1["selectedService"], "OpenAI")
             self.assertIn("openai_api_key", imp1["secretFieldNames"])
             self.assertNotIn("consentedSecrets", imp1)
             self.assertNotIn("sk-fixture-fake-value-123456", out1)
@@ -428,6 +444,94 @@ class BridgeProtocolTests(unittest.TestCase):
             self.assertIn("<USER>", masked)
         finally:
             sys.path.pop(0)
+
+    def test_import_config_realistic_multi_service_toml_only_extracts_selected_service(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = _create_fake_engine(os.path.join(td, "eng"))
+            fixture_toml = os.path.join(td, "realistic_config.v3.toml")
+            content = (
+                'config_file = "C:\\\\temp\\\\ignored.toml"\n'
+                'report_interval = 0.5\n'
+                'siliconflowfree = true\n'
+                'openai = false\n'
+                'clitranslator = false\n'
+                '[gui_settings]\n'
+                'theme = "dark"\n'
+                '[translation]\n'
+                'lang_in = "en"\n'
+                'lang_out = "ko"\n'
+                'qps = 4\n'
+                '[siliconflowfree_detail]\n'
+                'translate_engine_type = "SiliconFlowFree"\n'
+                'support_llm = "yes"\n'
+                'siliconflow_free_enable_json_mode = true\n'
+                '[openai_detail]\n'
+                'translate_engine_type = "OpenAI"\n'
+                'openai_api_key = "sk-other-service-should-be-ignored"\n'
+                'openai_model = "gpt-4o"\n'
+                '[clitranslator_detail]\n'
+                'clitranslator_command = "evil.exe"\n'
+                '[term_openai_detail]\n'
+                'openai_api_key = "sk-term-should-be-ignored"\n'
+            )
+            _write_file(fixture_toml, content)
+
+            rc, out, _ = self._run_bridge(eng, "import-config", ["--toml-path", fixture_toml])
+            self.assertEqual(rc, 0)
+            imp = next(f for f in _parse_json_lines(out) if f["type"] == "importConfig")
+            # Canonical engineType name
+            self.assertEqual(imp["selectedService"], "SiliconFlowFree")
+            # Strictly only selected service's schema fields (no gui_settings, no other *_detail, no term_*, no support_llm, no flags)
+            self.assertEqual(imp["nonSecretFields"], {"siliconflow_free_enable_json_mode": True})
+            self.assertEqual(imp["secretFieldNames"], [])
+
+    def test_serve_rejects_unknown_and_cross_provider_fields_with_invalid_provider_field(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = _create_fake_engine(os.path.join(td, "eng"))
+            # Attempt to sneak clitranslator_command under SiliconFlowFree
+            start_cli_inject = {
+                "v": 1,
+                "type": "start",
+                "jobId": "20261206-154500-sec01",
+                "input": os.path.join(td, "in.pdf"),
+                "outputDir": td,
+                "options": {"langIn": "en", "langOut": "ko"},
+                "provider": {
+                    "engineType": "SiliconFlowFree",
+                    "fields": {"clitranslator_command": "calc.exe"},
+                },
+                "secrets": {},
+            }
+            rc1, out1, _, frames1 = self._run_serve_session(
+                eng, td, (json.dumps(start_cli_inject) + "\n").encode("utf-8")
+            )
+            self.assertEqual(rc1, 4)
+            err1 = next(f for f in frames1 if f["type"] == "error")
+            self.assertEqual(err1["code"], "INVALID_PROVIDER_FIELD")
+            self.assertFalse(err1["retryable"])
+            self.assertNotIn("accepted", [f["type"] for f in frames1])
+
+            # Attempt to pass unknown/polluted field under OpenAI
+            start_unknown = {
+                "v": 1,
+                "type": "start",
+                "jobId": "20261206-154500-sec02",
+                "input": os.path.join(td, "in.pdf"),
+                "outputDir": td,
+                "options": {"langIn": "en", "langOut": "ko"},
+                "provider": {
+                    "engineType": "OpenAI",
+                    "fields": {"gui_settings.theme": "dark"},
+                },
+                "secrets": {},
+            }
+            rc2, _, _, frames2 = self._run_serve_session(
+                eng, td, (json.dumps(start_unknown) + "\n").encode("utf-8")
+            )
+            self.assertEqual(rc2, 4)
+            err2 = next(f for f in frames2 if f["type"] == "error")
+            self.assertEqual(err2["code"], "INVALID_PROVIDER_FIELD")
+            self.assertFalse(err2["retryable"])
 
 
 if __name__ == "__main__":

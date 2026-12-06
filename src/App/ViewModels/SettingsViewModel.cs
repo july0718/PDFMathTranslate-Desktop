@@ -598,10 +598,21 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             if (!string.IsNullOrWhiteSpace(imported.SelectedService))
             {
+                string canonicalEngineType = AvailableProviders
+                    .FirstOrDefault(p => string.Equals(p.EngineType, imported.SelectedService, StringComparison.OrdinalIgnoreCase))
+                    ?.EngineType ?? imported.SelectedService.Trim();
+                string importedDisplayName = $"{canonicalEngineType} (가져옴)";
+
+                // Reuse existing "(가져옴)" profile for the same service on re-import instead of duplicating.
+                ProviderProfile? existingImported = _settingsService.Current.Providers.FirstOrDefault(p =>
+                    string.Equals(p.EngineType, canonicalEngineType, StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(p.DisplayName, importedDisplayName, StringComparison.OrdinalIgnoreCase) ||
+                     p.DisplayName.EndsWith(" (가져옴)", StringComparison.Ordinal)));
+
                 await _catalogService.SaveProfileAsync(
-                    existingProfileId: null,
-                    displayName: $"{imported.SelectedService} (가져옴)",
-                    engineType: imported.SelectedService,
+                    existingProfileId: existingImported?.Id,
+                    displayName: importedDisplayName,
+                    engineType: canonicalEngineType,
                     nonSecretFields: imported.NonSecretFields,
                     newSecrets: filteredSecrets);
             }

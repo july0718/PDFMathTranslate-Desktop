@@ -27,7 +27,7 @@ if _BRIDGE_DIR not in sys.path:
     sys.path.insert(0, _BRIDGE_DIR)
 
 from adapters import select_adapter  # noqa: E402
-from adapters.pdf2zh_next_2_10 import classify_error  # noqa: E402
+from adapters.pdf2zh_next_2_10 import InvalidProviderFieldError, classify_error  # noqa: E402
 from protocol import ProtocolChannel  # noqa: E402
 from redact import Redactor  # noqa: E402
 
@@ -267,6 +267,16 @@ def _run_serve(engine_dir: str, bridge_version: str, channel: ProtocolChannel, r
                 redactor.add_secrets(str(v) for v in redact_extra if v)
             try:
                 outcome = asyncio.run(adapter.run(msg, channel.emit, cancel_event))
+            except InvalidProviderFieldError as exc:
+                channel.emit(
+                    "error",
+                    code="INVALID_PROVIDER_FIELD",
+                    engineErrorType="InvalidProviderFieldError",
+                    message=str(exc),
+                    detail="",
+                    retryable=False,
+                )
+                outcome = "error"
             except Exception as exc:
                 code, retryable = classify_error(type(exc).__name__, str(exc))
                 channel.emit(

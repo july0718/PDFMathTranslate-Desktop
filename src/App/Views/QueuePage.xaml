@@ -84,8 +84,27 @@
                                     <Run Text="  " />
                                     <Run Text="{Binding EtaDisplay}" />
                                 </TextBlock>
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding ErrorSummary}" FontSize="12" Foreground="Firebrick" TextTrimming="CharacterEllipsis" />
+                                <TextBlock DockPanel.Dock="Right"
+                                           Text="{Binding ErrorSummary}"
+                                           FontSize="12"
+                                           Foreground="Firebrick"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
                             </DockPanel>
+                            <Expander Header="상세 보기"
+                                      IsExpanded="False"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding HasErrorDetail, Converter={StaticResource BoolToVis}}">
+                                <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                                    <TextBox Text="{Binding ErrorDetail, Mode=OneWay}"
+                                             IsReadOnly="True"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             FontSize="11"
+                                             FontFamily="Consolas"
+                                             TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Expander>
                         </StackPanel>
                     </Border>
                 </DataTemplate>

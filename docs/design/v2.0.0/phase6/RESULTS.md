@@ -13,7 +13,8 @@
 | 2 | `83842fe` | `[v2 Phase 6] implement GlossaryPage, GlossaryViewModel, and TranslatePage advanced options & glossary attachment` |
 | 3 | `e43c9f4` | `[v2 Phase 6] implement SettingsPage, SettingsViewModel, dynamic 24-provider form, bridge import-config UI, and ko/en LocalizationService` |
 | 4 | `076fbbc` | `[v2 Phase 6] add UI-03/UI-12 tests and record Phase 6 verification results (25 A-items checklist)` |
-| 5 | *(본 커밋)* | `[v2 Phase 6] fix UI-thread crash, add global exception handlers, unify profiles/glossaries, fix secret masking, per-secret import, and consistent redaction` |
+| 5 | `c9bf8a3` | `[v2 Phase 6] fix UI-thread crash, add global exception handlers, unify profiles/glossaries, fix secret masking, per-secret import, and consistent redaction` |
+| 6 | *(본 커밋)* | `[v2 Phase 6] restrict import-config to selected service schema, enforce bridge field allowlist, collapse error details, preserve default profile, recycle-bin glossary delete, and stabilize UI_03` |
 
 ## 2. `06_FEATURE_MAPPING.md` A 항목 25개 완료 체크리스트 (100% 반영)
 
@@ -56,13 +57,14 @@
 - 결과: **PASS** (경고 0, 오류 0)
 
 ### 3.2 .NET 단위·통합 테스트 (`dotnet test PDFMathTranslate-Desktop.sln -c Release --no-build --filter "Category!=RealEngine"`)
-- 총 **157건 / 157건 PASS** (실패 0, 건너뜀 0)
+- 총 **159건 / 159건 PASS** (실패 0, 건너뜀 0)
   - `PDFMathTranslate.Lifecycle.Tests` (`net10.0-windows`): **17 / 17**
   - `PDFMathTranslate.Lifecycle.Tests` (`net48`): **17 / 17**
   - `PDFMathTranslate.Core.Tests` (`net10.0`): **64 / 64** (`UT-OPT-03` 7케이스, `UT-GL-01` BOM/헤더누락/구분자오류/중복/왕복 포함)
-  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): **42 / 42** (`ProviderCatalogService` 캐시·엔진 태그 무효화·DPAPI 저장·평문 미노출, `GlossaryService`, `SqliteJobStore.job_glossaries` 및 파일 누락 사전 검사, `LogRedactor` 및 `SqliteJobStore.error_detail`의 `C:\Users\<name>`·부분 `sk-` 마스킹 포함)
-  - `PDFMathTranslate.App.Tests` (`net10.0-windows`): **17 / 17** (`UI-03` 저장/재선택/재시작 후 마스킹 유지, 번역 화면 프로필 목록=설정 목록, 단일 UI 스레드 `SynchronizationContext` 비-UI 스레드 갱신 금지 검증, 용어집 등록→번역 화면 체크→`job_glossaries` 기록, `%ENVVAR%` 확장 및 개별 비밀 키 선택 가져오기, 전역 예외 마스킹 포맷, `UI-12` `ko`/`en` 전환 및 `Strings.{ko,en}.resx` 누락 키 0 자동 검사 포함)
-- Python 브리지 단위 테스트 (`tests/Bridge.Tests`): **9 / 9 PASS** (`redact.py` 부분 `sk-` 및 Windows 홈 경로 마스킹 포함)
+  - `PDFMathTranslate.Infrastructure.Tests` (`net10.0-windows`): **43 / 43** (`ProviderCatalogService` 캐시·엔진 태그 무효화·DPAPI 저장·평문 미노출, `GlossaryService`, `SqliteJobStore.job_glossaries` 최초 1회 기록 및 파일 누락 사전 검사, `LogRedactor` 및 `SqliteJobStore.error_detail`의 `C:\Users\<name>`·부분 `sk-` 마스킹 포함)
+  - `PDFMathTranslate.App.Tests` (`net10.0-windows`): **18 / 18** (`UI-03` 저장/재선택/재시작 후 마스킹 유지, 기본 프로필 유지·사용자 선택 보존, 단일 UI 스레드 `SynchronizationContext` 결정적 실행 및 비-UI 스레드 갱신 금지, 용어집 등록→번역 화면 체크→`job_glossaries` 기록→휴지통 삭제 위임, `%ENVVAR%` 확장·정규화·재가져오기 중복 방지·개별 비밀 키 선택, `ErrorMessageLocalizer` 요약/상세 분리, 전역 예외 마스킹 포맷, `UI-12` `ko`/`en` 전환 및 `Strings.{ko,en}.resx` 누락 키 0 자동 검사 포함)
+- `UI_03` 연속 반복 검증: **20 / 20 PASS**
+- Python 브리지 단위 테스트 (`tests/Bridge.Tests`): **11 / 11 PASS** (다중 서비스+`gui_settings` fixture TOML 필터링·정규화, `INVALID_PROVIDER_FIELD` 미지/교차 서비스 필드 거부, `redact.py` 부분 `sk-` 및 Windows 홈 경로 마스킹 포함)
 - `src/App/**/*.cs` `ConfigureAwait` 감사: **0건**
 
 ### 3.3 실엔진 통합 테스트 (`Category=RealEngine`, `.devenv\runtime\versions\v2.10.2\pdf2zh` + `.devenv\home`)

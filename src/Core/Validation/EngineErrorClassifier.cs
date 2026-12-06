@@ -148,6 +148,7 @@ public sealed class EngineErrorClassifier
             ErrorCode.InputEncrypted => false,
             ErrorCode.OptionsInvalid => false,
             ErrorCode.ProviderInvalid => false,
+            ErrorCode.InvalidProviderField => false,
             ErrorCode.ArgInvalid => false,
             _ => true
         };

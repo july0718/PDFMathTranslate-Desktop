@@ -20,6 +20,12 @@ except ImportError:
 _SECRET_FIELD_HINTS = ("api_key", "apikey", "secret", "token", "password", "auth_key", "access_key")
 # F-03 / F-04: deprecated or non-functional in BabelDOC 0.7.1 — do not expose in UI schema.
 _HIDDEN_OPTION_FIELDS = {"watermark_output_mode", "table_model"}
+# Internal metadata fields on pdf2zh_next engine models that are NOT CLI arguments.
+_INTERNAL_PROVIDER_FIELDS = {"translate_engine_type", "support_llm"}
+
+
+class InvalidProviderFieldError(ValueError):
+    """Raised when provider or termProvider specifies an unknown engine or field outside its describe schema."""
 
 
 def _load_error_rules() -> List[Dict[str, Any]]:
@@ -89,20 +95,29 @@ class Pdf2zhNext210Adapter:
             "supportsPauseResume": False,
         }
 
-    def describe(self) -> Dict[str, Any]:
+    def _get_provider_registry(self) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        """Build canonical provider metadata and case-insensitive lookup from TRANSLATION_ENGINE_METADATA."""
         from pdf2zh_next.config.translate_engine_model import TRANSLATION_ENGINE_METADATA
 
-        providers: List[Dict[str, Any]] = []
+        entries: List[Dict[str, Any]] = []
+        lookup: Dict[str, Dict[str, Any]] = {}
         for meta in TRANSLATION_ENGINE_METADATA:
             engine_type = getattr(meta, "translate_engine_type", None) or str(meta)
             display_name = getattr(meta, "name", None) or engine_type
+            cli_flag = getattr(meta, "cli_flag_name", None) or engine_type.lower()
+            cli_detail = getattr(meta, "cli_detail_field_name", None)
+            if cli_detail is None:
+                cli_detail = f"{cli_flag}_detail"
             setting_model = getattr(meta, "setting_model_type", None) or getattr(meta, "model", None)
-            fields: List[Dict[str, Any]] = []
             model_fields = getattr(setting_model, "model_fields", None) if setting_model is not None else None
+
+            fields: List[Dict[str, Any]] = []
+            allowed_fields: set = set()
             if isinstance(model_fields, dict):
                 for fname, finfo in model_fields.items():
-                    if fname == "translate_engine_type":
+                    if fname in _INTERNAL_PROVIDER_FIELDS:
                         continue
+                    allowed_fields.add(fname)
                     annotation = getattr(finfo, "annotation", str)
                     type_name = getattr(annotation, "__name__", str(annotation))
                     default_val = getattr(finfo, "default", None)
@@ -122,11 +137,32 @@ class Pdf2zhNext210Adapter:
                         "defaultValue": _json_safe(default_val),
                         "description": getattr(finfo, "description", None),
                     })
-            providers.append({
+
+            entry = {
                 "engineType": engine_type,
                 "displayName": display_name,
+                "cliFlag": cli_flag,
+                "detailSection": cli_detail,
                 "fields": fields,
-            })
+                "allowedFields": allowed_fields,
+            }
+            entries.append(entry)
+            for alias in (engine_type, cli_flag, display_name):
+                if alias:
+                    lookup[str(alias).strip().lower()] = entry
+
+        return entries, lookup
+
+    def describe(self) -> Dict[str, Any]:
+        entries, _ = self._get_provider_registry()
+        providers: List[Dict[str, Any]] = [
+            {
+                "engineType": e["engineType"],
+                "displayName": e["displayName"],
+                "fields": e["fields"],
+            }
+            for e in entries
+        ]
 
         option_fields: List[Dict[str, Any]] = []
         try:
@@ -162,17 +198,32 @@ class Pdf2zhNext210Adapter:
         from pdf2zh_next.config.cli_env_model import CLIEnvSettingsModel
         from pdf2zh_next.config.main import ConfigManager, MagicDefault, build_args_parser
 
+        _, provider_lookup = self._get_provider_registry()
+
         opts = start.get("options") or {}
         provider = start["provider"]
-        engine_type = provider["engineType"]
-        argv: List[str] = ["--" + engine_type.lower()]
+        raw_engine_type = str(provider.get("engineType") or "").strip()
+        provider_entry = provider_lookup.get(raw_engine_type.lower())
+        if provider_entry is None:
+            raise InvalidProviderFieldError(f"Unknown translation provider: '{raw_engine_type}'")
 
+        allowed_fields = provider_entry["allowedFields"]
+        argv: List[str] = ["--" + provider_entry["cliFlag"]]
+
+        # Strictly validate every provider field & secret against this provider's describe schema allowlist.
+        # Prevents unrecognized CLI args and ensures external-command fields (e.g. clitranslator_command)
+        # can NEVER be passed unless that provider is explicitly selected.
         for key, value in list((provider.get("fields") or {}).items()) + list((start.get("secrets") or {}).items()):
+            key_str = str(key)
+            if key_str.startswith("term__"):
+                continue
             if value is None:
                 continue
-            if str(key).startswith("term__"):
-                continue
-            cli_key = "--" + str(key).replace("_", "-")
+            if key_str not in allowed_fields:
+                raise InvalidProviderFieldError(
+                    f"Field '{key_str}' is not valid for provider '{provider_entry['engineType']}'."
+                )
+            cli_key = "--" + key_str.replace("_", "-")
             if isinstance(value, bool):
                 if value:
                     argv.append(cli_key)
@@ -181,12 +232,21 @@ class Pdf2zhNext210Adapter:
 
         term_provider = start.get("termProvider")
         if isinstance(term_provider, dict) and term_provider.get("engineType"):
-            term_engine = str(term_provider["engineType"])
-            argv.append("--term-" + term_engine.lower())
+            raw_term_engine = str(term_provider["engineType"]).strip()
+            term_entry = provider_lookup.get(raw_term_engine.lower())
+            if term_entry is None:
+                raise InvalidProviderFieldError(f"Unknown term translation provider: '{raw_term_engine}'")
+            term_allowed = term_entry["allowedFields"]
+            argv.append("--term-" + term_entry["cliFlag"])
             for key, value in (term_provider.get("fields") or {}).items():
                 if value is None:
                     continue
-                cli_key = "--term-" + str(key).replace("_", "-")
+                key_str = str(key)
+                if key_str not in term_allowed:
+                    raise InvalidProviderFieldError(
+                        f"Term field '{key_str}' is not valid for provider '{term_entry['engineType']}'."
+                    )
+                cli_key = "--term-" + key_str.replace("_", "-")
                 if isinstance(value, bool):
                     if value:
                         argv.append(cli_key)
@@ -196,6 +256,10 @@ class Pdf2zhNext210Adapter:
                 if value is None or not str(key).startswith("term__"):
                     continue
                 raw_field = str(key)[len("term__"):]
+                if raw_field not in term_allowed:
+                    raise InvalidProviderFieldError(
+                        f"Term secret field '{raw_field}' is not valid for provider '{term_entry['engineType']}'."
+                    )
                 argv += ["--term-" + raw_field.replace("_", "-"), str(value)]
             if term_provider.get("qpsOverride") is not None:
                 argv += ["--term-qps", str(term_provider["qpsOverride"])]
@@ -268,7 +332,10 @@ class Pdf2zhNext210Adapter:
                     argv += [flag, str(v)]
 
         parser, _ = build_args_parser()
-        args = parser.parse_args(argv)
+        try:
+            args = parser.parse_args(argv)
+        except SystemExit as exc:
+            raise ValueError(f"Engine argument parsing failed (code={exc.code}).") from None
         flat = {k.replace("-", "_"): v for k, v in vars(args).items() if v is not MagicDefault}
         nested = ConfigManager().parse_dict_vars(dict_vars=flat)
         settings = CLIEnvSettingsModel(**nested).to_settings_model()
@@ -276,7 +343,16 @@ class Pdf2zhNext210Adapter:
         return settings
 
     def import_config(self, toml_path: str, include_secrets: bool = False) -> Dict[str, Any]:
-        """Read-only import of a legacy TOML config file (never modifies the file)."""
+        """Read-only import of a legacy TOML config file (never modifies the file).
+
+        Extracts ONLY:
+        - translation defaults (lang_in, lang_out, qps),
+        - canonical selected service name from describe metadata,
+        - fields from that selected service's <service>_detail section (or matching top-level keys)
+          strictly intersected with that service's describe schema fields.
+        Ignores gui_settings, other services' *_detail, term_*_detail, config_file, report_interval,
+        and boolean service flags.
+        """
         if not os.path.isfile(toml_path):
             raise FileNotFoundError(f"Config file not found: {toml_path}")
 
@@ -288,46 +364,72 @@ class Pdf2zhNext210Adapter:
             with open(toml_path, "r", encoding="utf-8") as fh:
                 data = dict(tomlkit.load(fh))
 
+        entries, provider_lookup = self._get_provider_registry()
+
         translation = data.get("translation") if isinstance(data.get("translation"), dict) else {}
         lang_in = translation.get("lang_in") or data.get("lang_in")
         lang_out = translation.get("lang_out") or data.get("lang_out")
         qps = translation.get("qps") or data.get("qps")
 
-        selected_service = None
+        # 1. Identify active service strictly via describe metadata (canonical engineType).
+        selected_entry: Optional[Dict[str, Any]] = None
+        te_settings = data.get("translate_engine_settings")
+        if isinstance(te_settings, dict):
+            raw_type = te_settings.get("translate_engine_type")
+            if isinstance(raw_type, str) and raw_type.strip():
+                selected_entry = provider_lookup.get(raw_type.strip().lower())
+
+        if selected_entry is None:
+            for entry in entries:
+                flag = entry["cliFlag"]
+                if data.get(flag) is True:
+                    selected_entry = entry
+                    break
+
+        selected_service: Optional[str] = selected_entry["engineType"] if selected_entry is not None else None
         non_secret: Dict[str, Any] = {}
         secret_names: List[str] = []
         consented_secrets: Dict[str, str] = {}
 
-        # Scan top-level or [translate_engine] / service sections without writing anything.
-        for key, val in data.items():
-            if key in ("translation", "pdf", "gui", "basic"):
-                continue
-            if isinstance(val, bool) and val and selected_service is None:
-                selected_service = key
-            elif isinstance(val, dict):
-                for fk, fv in val.items():
-                    full_key = f"{key}.{fk}"
+        # 2. Extract ONLY fields belonging to the selected service intersected with its describe schema.
+        if selected_entry is not None:
+            allowed_fields = selected_entry["allowedFields"]
+            candidate_sources: List[Dict[str, Any]] = []
+
+            # Primary: [<service>_detail] section (actual config.v3.toml layout)
+            detail_section = selected_entry.get("detailSection")
+            if detail_section and isinstance(data.get(detail_section), dict):
+                candidate_sources.append(data[detail_section])
+
+            # Also support [translate_engine_settings] if fields are directly inside it
+            if isinstance(te_settings, dict):
+                candidate_sources.append(te_settings)
+
+            # Secondary: flat top-level keys ONLY when they match allowed_fields for this service
+            candidate_sources.append(data)
+
+            seen_fields: set = set()
+            for src in candidate_sources:
+                for fk, fv in src.items():
+                    if fk not in allowed_fields or fk in seen_fields:
+                        continue
+                    if fv is None or isinstance(fv, dict):
+                        continue
+                    seen_fields.add(fk)
                     if _is_secret_field(fk):
-                        if fv:
-                            secret_names.append(full_key)
+                        sval = str(fv).strip()
+                        if sval:
+                            secret_names.append(fk)
                             if include_secrets:
-                                consented_secrets[full_key] = str(fv)
+                                consented_secrets[fk] = sval
                     else:
-                        non_secret[full_key] = _json_safe(fv)
-            else:
-                if _is_secret_field(key):
-                    if val:
-                        secret_names.append(key)
-                        if include_secrets:
-                            consented_secrets[key] = str(val)
-                else:
-                    non_secret[key] = _json_safe(val)
+                        non_secret[fk] = _json_safe(fv)
 
         result: Dict[str, Any] = {
             "sourcePath": os.path.abspath(toml_path),
             "langIn": lang_in,
             "langOut": lang_out,
-            "qps": int(qps) if isinstance(qps, int) else None,
+            "qps": int(qps) if isinstance(qps, int) and not isinstance(qps, bool) else None,
             "selectedService": selected_service,
             "nonSecretFields": non_secret,
             "secretFieldNames": secret_names,

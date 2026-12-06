@@ -44,13 +44,11 @@
                     BorderThickness="1"
                     BorderBrush="{DynamicResource ControlElevationBorderBrush}">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <TextBlock Text="등록된 용어집" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <ui:Button DockPanel.Dock="Right"
-                                   Content="제거"
-                                   Appearance="Danger"
-                                   Command="{Binding DeleteSelectedGlossaryCommand}" />
-                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="등록된 용어집"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               Margin="0,0,0,8" />
                     <ListView ItemsSource="{Binding Glossaries}"
                               SelectedItem="{Binding SelectedGlossary}"
                               BorderThickness="0">
@@ -106,8 +104,13 @@
                                        Appearance="Secondary"
                                        Command="{Binding AddRowCommand}" />
                             <ui:Button Content="저장 (userdata\glossaries)"
+                                       Margin="0,0,6,0"
                                        Appearance="Primary"
                                        Command="{Binding SaveCurrentGlossaryCommand}" />
+                            <ui:Button Content="선택한 용어집 제거"
+                                       Appearance="Danger"
+                                       IsEnabled="{Binding HasSelectedGlossary}"
+                                       Click="OnDeleteSelectedGlossaryClick" />
                         </StackPanel>
                     </DockPanel>
 

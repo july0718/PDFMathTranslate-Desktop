@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PDFMathTranslate.App.Services;
 using PDFMathTranslate.Core.Domain;
 using PDFMathTranslate.Core.Services;
 
@@ -17,11 +18,14 @@ public sealed record HistoryItemViewModel(
     string OutputFolder,
     string FinishedAtDisplay,
     string? ErrorSummary,
+    string? ErrorDetail,
     string? MonoOutputPath,
     string? DualOutputPath)
 {
     public bool CanOpenInViewer => State == JobState.Completed &&
         (!string.IsNullOrEmpty(MonoOutputPath) || !string.IsNullOrEmpty(DualOutputPath));
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorSummary);
+    public bool HasErrorDetail => !string.IsNullOrWhiteSpace(ErrorDetail);
 }
 
 public sealed partial class HistoryViewModel : ObservableObject
@@ -60,7 +64,8 @@ public sealed partial class HistoryViewModel : ObservableObject
                 ProviderDisplayName: r.ProviderDisplayName,
                 OutputFolder: r.OutputFolder,
                 FinishedAtDisplay: (r.FinishedAt ?? r.EnqueuedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-                ErrorSummary: r.Error?.Detail,
+                ErrorSummary: ErrorMessageLocalizer.FormatSummary(r.Error),
+                ErrorDetail: ErrorMessageLocalizer.FormatDetail(r.Error),
                 MonoOutputPath: mono,
                 DualOutputPath: dual));
         }

@@ -21,7 +21,11 @@ public sealed partial class GlossaryViewModel : ObservableObject
     public ObservableCollection<EditableGlossaryEntry> Entries { get; } = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedGlossary))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedGlossaryCommand))]
     private GlossaryFileRecord? _selectedGlossary;
+
+    public bool HasSelectedGlossary => SelectedGlossary is not null;
 
     [ObservableProperty]
     private string _glossaryNameInput = "my-glossary";
@@ -159,16 +163,21 @@ public sealed partial class GlossaryViewModel : ObservableObject
         return true;
     }
 
-    [RelayCommand]
+    private bool CanDeleteSelectedGlossary() => SelectedGlossary is not null;
+
+    [RelayCommand(CanExecute = nameof(CanDeleteSelectedGlossary))]
     public async Task DeleteSelectedGlossaryAsync()
     {
         if (SelectedGlossary is null) return;
+        bool wasManaged = SelectedGlossary.IsManagedInUserData;
         string path = SelectedGlossary.FilePath;
-        await _glossaryService.RemoveGlossaryAsync(path, deleteManagedFile: SelectedGlossary.IsManagedInUserData);
+        await _glossaryService.RemoveGlossaryAsync(path, deleteManagedFile: wasManaged);
         SelectedGlossary = null;
         Entries.Clear();
         RefreshList();
-        StatusMessage = "용어집을 목록에서 제거했습니다.";
+        StatusMessage = wasManaged
+            ? "선택한 용어집을 목록에서 제거하고 파일을 휴지통으로 이동했습니다."
+            : "외부 용어집을 목록에서 제거했습니다 (원본 파일 유지).";
     }
 
     private void ClearError() { HasError = false; ErrorMessage = string.Empty; }
