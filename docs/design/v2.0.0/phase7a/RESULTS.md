@@ -1,8 +1,8 @@
-# Phase 7a 검증 결과 (예비 — MIG-01 Windows Sandbox 실행 직전)
+# Phase 7a 검증 결과 (MIG-01·05·07 Sandbox 통과 / MIG-03 Sandbox 실행 대기)
 
 - 작성일: 2026-12-06
 - 대상 브랜치: `develop/v2.0.0` (원격 `main`, 태그, 정식 Release 무변경)
-- 현재 상태: **구현 커밋 1~6 및 자체 빌드 격리 검증 완료 / 실제 v1.3.0 Windows Sandbox MIG-01·05·07 실행 대기**
+- 현재 상태: **구현 커밋 및 자체 빌드 격리 검증 완료 · 실제 v1.3.0 Windows Sandbox `MIG-01`·`MIG-05`·`MIG-07` PASS / `MIG-03` Sandbox 실행 대기**
 
 ---
 
@@ -17,7 +17,10 @@
 | Commit 5 | `3d4ac47` | `EngineManager` D-02(`CleanupOldVersions` 시 `pdf2zh_files`를 `userdata\legacy-results\<ver>\`로 사전 이관) 및 D-04(`WriteActiveEngineState` 원자 교체), `MaintenanceCore` v2 디렉터리 인식(`app\`, `dotnet\`, `userdata\`), `Install.ps1`/`SetupApp.cs` v2 및 런타임 프로비저닝 대응, Windows Sandbox `.wsb` 스크립트 초안 |
 | Commit 6 | `e7518e3` | 호스트 HKCU 손상 사실 정정 보고 및 `tests/legacy/HkcuGuard.ps1` 전 LEG 스크립트 강제 가드 추가, `RuntimeManager` 허용 도메인 `builds.dotnet.microsoft.com` 단일화, v2 설정 화면 `업데이트 · 유지보수` 탭(`[이전 버전 복구]`) 추가, `--target-version "2.0.0-migtest.1"` 동작 고정 테스트, `Run-Mig01-Sandbox.ps1` v1.3.0/v2 실제 UI 기반 MIG-01·05·07 재작성 |
 | Commit 7~9 | `14a7a53`, `fdff889`, `aabc503` | HKCU 복구 시각 보완, 클린 CI 러너 `HkcuGuard.ps1` 빈 배열 JSON 수정, Windows PowerShell 5.1 `.sha256` `-OutFile`·UTF-8 BOM 수정 및 사전 검증 |
-| Commit 10 | (본 커밋) | Sandbox MIG-01 1차 실패 원인(`v1.3.0` 후행 `\` 이스케이프 버그) 규명 및 `UpdaterProgram.ParseArgsWithV130Compat` 복구 구현, `Updater` 진입/미처리예외/`%TEMP%\pmt-updater-<pid>.log` 폴백 진단 로깅, 살아 있는 부모 PID 대기·타임아웃 안전 중단 테스트, `.wsb`에 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`) 읽기 전용 마운트 반영 |
+| Commit 10 | `76018c9` | Sandbox MIG-01 1차 실패 원인(`v1.3.0` 후행 `\` 이스케이프 버그) 규명 및 `UpdaterProgram.ParseArgsWithV130Compat` 복구 구현, `Updater` 진입/미처리예외/`%TEMP%\pmt-updater-<pid>.log` 폴백 진단 로깅, 살아 있는 부모 PID 대기·타임아웃 안전 중단 테스트, `.wsb`에 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`) 읽기 전용 마운트 반영 |
+| Commit 11 | `55eba8e` | `v1.3.0:src/Desktop.cs:506` 종료 시 `Dispose(NullReferenceException)` 대화상자 안전 자동 닫기(`IDOK`), `Replacing` 직전 2차 프로세스 대기 게이트, SHA-256 동일 루트 파일 덮어쓰기 생략, Sandbox VC++ 2015–2022 x64 런타임 자동 설치 |
+| Commit 12 | `0a0a6e8` | `GlossaryPage.xaml:64` `ListViewItem` `StaticResource` 예외 수정, `--verify-update` 대화형 세션 예외 처리 전환, `PageXamlLoadTests` 및 패키지 설치본 `--probe-pages` 검증, `MIG-01`·`05`·`07` Sandbox PASS 반영 |
+| Commit 13 | (본 커밋) | `MIG-03` 전용 별도 Sandbox 스크립트·`.wsb` 번들(`Run-Mig03-Sandbox.ps1`, `Prepare-Mig03-Sandbox.ps1`, `Mig03-Sandbox.template.wsb`) 작성 및 `RESULTS.md` 상단·요약 수치 현행화 |
 
 ---
 
@@ -28,11 +31,11 @@
 | 스위트 | 결과 | HKCU Guard (`PDFMathTranslate-Desktop*`) | 비고 |
 |--------|------|------------------------------------------|------|
 | `PDFMathTranslate.Core.Tests` (`net10.0`) | **64/64 PASS** | N/A | |
-| `PDFMathTranslate.App.Tests` (`net10.0`) | **18/18 PASS** | N/A | |
+| `PDFMathTranslate.App.Tests` (`net10.0`) | **20/20 PASS** | N/A | `PageXamlLoadTests` 포함 |
 | `PDFMathTranslate.Infrastructure.Tests` (`net10.0`) | **43/43 PASS** | N/A | |
-| `PDFMathTranslate.Lifecycle.Tests` (`net10.0`) | **41/41 PASS** | 테스트 내부 전후 비교 PASS | `UT-PKG-01`, `IT-RT-01`, Launcher 스텁, `IT-LC-02`, 자체 빌드 `MIG-01(접미사·후행\·생존부모)/03/04/06`, `%TEMP%` 폴백 로그, `D-02`, v2 제거 |
-| `PDFMathTranslate.Lifecycle.Tests` (`net48`) | **41/41 PASS** | 테스트 내부 전후 비교 PASS | 위 동일 항목 `net48` 교차 검증 |
-| **xUnit 합계 (`Category!=RealEngine`)** | **207/207 PASS** | **불변** | |
+| `PDFMathTranslate.Lifecycle.Tests` (`net10.0`) | **44/44 PASS** | 테스트 내부 전후 비교 PASS | `UT-PKG-01`, `IT-RT-01`, Launcher 스텁, `IT-LC-02`, 자체 빌드 `MIG-01(접미사·후행\·생존부모·교체직전게이트·동일DLL·v1.3.0 NRE)/03/04/06`, `%TEMP%` 폴백 로그, `D-02`, v2 제거 |
+| `PDFMathTranslate.Lifecycle.Tests` (`net48`) | **44/44 PASS** | 테스트 내부 전후 비교 PASS | 위 동일 항목 `net48` 교차 검증 |
+| **xUnit 합계 (`Category!=RealEngine`)** | **215/215 PASS** | **불변** | |
 | Python `Bridge.Tests` (`unittest`) | **12/12 PASS** | N/A | 페이크 엔진 프로토콜 검증 |
 | `LEG-01` (`Run-BackendTests.ps1`) | **PASS** | **PASS (`HkcuGuard.ps1`)** | 격리 포트 `39641` |
 | `LEG-02` (`Run-EngineManagerTests.ps1`) | **PASS** | **PASS (`HkcuGuard.ps1`)** | |
@@ -56,6 +59,7 @@
 | `MIG-06` (자체 빌드) | `Replacing` 중단 상태 → `Updater --recover` 및 Launcher 자동 복구 | **PASS** | `UpdaterMigrationTests.MIG_06_SelfBuilt_*`, `LauncherStubTests` |
 | `D-02` / `D-04` | 구 엔진 정리 시 `pdf2zh_files` → `userdata\legacy-results\<ver>\` 이관 / `File.Replace` 원자 교체 | **PASS** | `MaintenanceV2Tests.D02_*`, `UpdateCoordinator.ReplaceFileWithRetry` |
 | **`MIG-01`** | **실제 공개 `v1.3.0`(SHA-256 검증 설치) → v1.3.0 UI 업데이트 → `v2.0.0-migtest.3`** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 19:58`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `activeAppDir=app/2.0.0`, HKCU `DisplayVersion=2.0.0-migtest.3`, `.NET 10.0.15` 설치, PDF·`config.v3.toml` 불변 |
+| **`MIG-03`** | **실제 공개 `v1.3.0` 별도 Sandbox → ZIP 검증·스테이징 통과 후 `.NET` 런타임 다운로드(`builds.dotnet.microsoft.com`)만 차단 → 루트 파일 보존 및 `v1.3.0` UI 자동 재실행** | **대기 중** | 별도 Sandbox 번들 `.devenv\work\mig03-sandbox\Mig03-Sandbox.wsb` (`scripts/Run-Mig03-Sandbox.ps1`, 대상 릴리스 `v2.0.0-migtest.3`) 실행 대기 |
 | **`MIG-05`** | **실제 v2 UI `[설정] → [업데이트 · 유지보수] → [이전 버전 복구]` → `v1.3.0` 재실행** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=2`, `appVersion=1.3.0`, `FileVersion=1.3.0.0`, HKCU `DisplayVersion=1.3.0`, `dotnet\` 유지, PDF·`config.v3.toml` 불변 |
 | **`MIG-07`** | **복구된 v1.3.0 UI 재업데이트 → `dotnet\` 재사용(재다운로드 0회)** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `dotnet\` 재사용=True, 런타임 재다운로드=0회 |
 
