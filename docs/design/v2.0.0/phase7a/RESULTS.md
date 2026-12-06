@@ -55,9 +55,9 @@
 | `MIG-04` (자체 빌드) | v1.3.0 → v2.0.0 핸드셰이크 실패 시 자동 롤백(`v1.3.0` 복구 + `dotnet\`·`app\2.0.0\` 보존) | **PASS** | `UpdaterMigrationTests.MIG_04_SelfBuilt_*` |
 | `MIG-06` (자체 빌드) | `Replacing` 중단 상태 → `Updater --recover` 및 Launcher 자동 복구 | **PASS** | `UpdaterMigrationTests.MIG_06_SelfBuilt_*`, `LauncherStubTests` |
 | `D-02` / `D-04` | 구 엔진 정리 시 `pdf2zh_files` → `userdata\legacy-results\<ver>\` 이관 / `File.Replace` 원자 교체 | **PASS** | `MaintenanceV2Tests.D02_*`, `UpdateCoordinator.ReplaceFileWithRetry` |
-| **`MIG-01`** | **실제 공개 `v1.3.0`(SHA-256 검증 설치) → v1.3.0 UI 업데이트 → `v2.0.0-migtest.1`** | **대기 중** | Windows Sandbox 활성화 및 `july0718/PDFMathTranslate-Desktop-MigrationTest` 생성 후 `Run-Mig01-Sandbox.ps1`로 실행 |
-| **`MIG-05`** | **실제 v2 UI `[설정] → [업데이트 · 유지보수] → [이전 버전 복구]` → `v1.3.0` 재실행** | **대기 중** | 위 Windows Sandbox `Run-Mig01-Sandbox.ps1`에서 연속 실행 |
-| **`MIG-07`** | **복구된 v1.3.0 UI 재업데이트 → `dotnet\` 재사용(재다운로드 0회)** | **대기 중** | 위 Windows Sandbox `Run-Mig01-Sandbox.ps1`에서 연속 실행 |
+| **`MIG-01`** | **실제 공개 `v1.3.0`(SHA-256 검증 설치) → v1.3.0 UI 업데이트 → `v2.0.0-migtest.3`** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 19:58`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `activeAppDir=app/2.0.0`, HKCU `DisplayVersion=2.0.0-migtest.3`, `.NET 10.0.15` 설치, PDF·`config.v3.toml` 불변 |
+| **`MIG-05`** | **실제 v2 UI `[설정] → [업데이트 · 유지보수] → [이전 버전 복구]` → `v1.3.0` 재실행** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=2`, `appVersion=1.3.0`, `FileVersion=1.3.0.0`, HKCU `DisplayVersion=1.3.0`, `dotnet\` 유지, PDF·`config.v3.toml` 불변 |
+| **`MIG-07`** | **복구된 v1.3.0 UI 재업데이트 → `dotnet\` 재사용(재다운로드 0회)** | **PASS** | Windows Sandbox 실증 완료 (`2026-12-06 20:00`, Auto=PASS / User=PASS): `format=3`, `appVersion=2.0.0-migtest.3`, `dotnet\` 재사용=True, 런타임 재다운로드=0회 |
 
 ### 2.3 `--target-version "2.0.0-migtest.1"` 처리 동작 (테스트 고정 결과)
 v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사 `v`만 제거해 `--target-version "2.0.0-migtest.1"`을 v2 `Updater`로 전달한다(`--verify-update-exit` 미전달). `UpdaterMigrationTests.MIG_01_SelfBuilt_SuffixedTargetVersion_200Migtest1_BehaviorPinned`로 고정된 v2 `Updater`의 처리 결과는 다음과 같다:
@@ -100,6 +100,19 @@ v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사
 3. **클린 Windows Sandbox 내 VC++ 2015–2022 x64 런타임 부재 (`pymupdf._extra` ImportError)**:
    - `server-*.log` 확인 결과 클린 Sandbox에 VC++ 2015–2022 x64 재배포 패키지가 없어 `pdf2zh.exe`가 `ImportError: DLL load failed while importing _extra`로 즉시 종료되었다.
    - **해결**: `scripts/Run-Mig01-Sandbox.ps1`에서 Sandbox 내부(WDAG 가드 이후) 시작 시 `HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64` 설치 여부를 점검하고, 미설치 시 마운트된 엔진 폴더(`C:\MigTest\engine\pdf2zh`)의 번들 `vc_redist17.x64.exe`를 무인 설치(`/install /quiet /norestart`)한 뒤 `v1.3.0`을 설치·실행하도록 보강했다. 또한 매 실행 시작 시 `$OutDir\diag`를 초기화해 직전 실행 로그가 섞이지 않도록 정리했다.
+
+### 2.6 Sandbox MIG-01·05·07 통과 (`v2.0.0-migtest.3`) 및 용어집 XAML 오류 수정
+1. **Windows Sandbox MIG-01·05·07 최종 통과 (`2026-12-06 20:00`, `v2.0.0-migtest.3`, 커밋 `55eba8e`)**:
+   - `MIG-01`: `19:58:27` `v1.3.0` 종료 NRE 대화상자 자동 닫기(`IDOK`) → `.NET 10.0.15` 런타임 설치 → 동일 WebView2 DLL 유지 → `19:58:36` `Committed` (Auto=PASS, User=PASS).
+   - `MIG-05`: `20:00:03` v2 UI 수동 롤백 → `20:00:16` `v1.3.0` 복구 및 재실행 (Auto=PASS, User=PASS).
+   - `MIG-07`: `20:00:34` `v1.3.0` UI 재업그레이드 → `dotnet\` 런타임 재사용(재다운로드 0회) → `20:00:43` `Committed` (Auto=PASS, User=PASS).
+2. **용어집(`GlossaryPage`) 진입 시 `StaticResourceExtension` 예외 원인 및 수정**:
+   - **원인 (`app-20261206.log`)**: `GlossaryPage.xaml:64`의 `<Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">`가 `Application.Resources`(WPF-UI `ThemesDictionary`/`ControlsDictionary`)에 `System.Windows.Controls.ListViewItem` 키가 없어 `XamlParseException` (`이름이 'System.Windows.Controls.ListViewItem'인 리소스를 찾을 수 없습니다`)을 발생시켰다.
+   - **연계 결함 (`App.xaml.cs`)**: `Updater`가 `--verify-update`로 띄운 대화형 세션(`--verify-update-exit` 미지정)에서 핸드셰이크 완료 후에도 `_isHeadlessProbe = true`가 유지되어 첫 `DispatcherUnhandledException`이 처리되지 않고 앱이 종료되는 문제도 함께 확인·수정했다(핸드셰이크 완료 후 `_isHeadlessProbe = false` 전환 및 `e.Handled = true` 선행 설정).
+   - **수정 및 회귀 검증**:
+     - `src/App/Views/GlossaryPage.xaml`: `BasedOn="{StaticResource {x:Type ListViewItem}}"` 제거 (`<Style TargetType="ListViewItem">`로 기본 테마 스타일 상속).
+     - `tests/App.Tests/PageXamlLoadTests.cs`: 용어 0개 상태에서 WPF STA 실제 로드(`GlossaryPage_LoadsWithZeroGlossaries_AndAfterRefresh`) 및 `StaticResource {x:Type` 금지 검증 추가 (구 XAML에서 실패·수정본에서 통과 확인).
+     - 패키지 설치본 검증: `dist\PDFMathTranslate-Desktop-v2.0.0-win64.zip`을 격리 폴더에 풀어 `.NET 10.0.15` 런타임 배치 후, 용어 0개(`GLOSSARY_COUNT=0`) 빈 `--userdata`로 `PDFMathTranslate-Desktop.exe --probe-pages` 실행 → `ViewerPage → GlossaryPage → 전체 페이지 → ViewerPage → GlossaryPage` 전환 `STATUS=OK`, `app*.log` Error/Critical 0건 확인.
 
 ---
 

@@ -31,6 +31,7 @@ public partial class App : Application
         {
             _bootstrapper = Bootstrapper.Create(e.Args);
             _isHeadlessProbe = !string.IsNullOrWhiteSpace(_bootstrapper.ProbeShellOutputPath)
+                || !string.IsNullOrWhiteSpace(_bootstrapper.ProbePagesOutputPath)
                 || !string.IsNullOrWhiteSpace(_bootstrapper.VerifyUpdateOutputPath);
             _redactor = _bootstrapper.Services.GetRequiredService<LogRedactor>();
             _logger = _bootstrapper.Services.GetRequiredService<ILogger<App>>();
@@ -53,6 +54,7 @@ public partial class App : Application
             MainWindow = mainWindow;
 
             string? probeOut = _bootstrapper.ProbeShellOutputPath;
+            string? probePagesOut = _bootstrapper.ProbePagesOutputPath;
             string? verifyOut = _bootstrapper.VerifyUpdateOutputPath;
             bool verifyExit = _bootstrapper.VerifyUpdateExit;
 
@@ -70,6 +72,69 @@ public partial class App : Application
                         {
                             Shutdown(0);
                         }
+                        else if (string.IsNullOrWhiteSpace(probeOut) && string.IsNullOrWhiteSpace(probePagesOut))
+                        {
+                            // Interactive session launched by Updater (--verify-update without --verify-update-exit):
+                            // handshake is complete, so switch to normal interactive exception handling.
+                            _isHeadlessProbe = false;
+                        }
+                    }
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(probePagesOut))
+            {
+                mainWindow.ContentRendered += async (_, _) =>
+                {
+                    try
+                    {
+                        var glossaryVm = _bootstrapper.Services.GetRequiredService<PDFMathTranslate.App.ViewModels.GlossaryViewModel>();
+                        int initialGlossaryCount = glossaryVm.Glossaries.Count;
+
+                        var sequence = new[]
+                        {
+                            typeof(ViewerPage),
+                            typeof(GlossaryPage),
+                            typeof(QueuePage),
+                            typeof(HistoryPage),
+                            typeof(SettingsPage),
+                            typeof(PlaceholderPage),
+                            typeof(TranslatePage),
+                            typeof(ViewerPage),
+                            typeof(GlossaryPage)
+                        };
+
+                        var visited = new List<string>();
+                        foreach (Type pageType in sequence)
+                        {
+                            bool ok = mainWindow.NavigateToPage(pageType);
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            mainWindow.UpdateLayout();
+                            if (!ok)
+                            {
+                                throw new InvalidOperationException($"Navigation returned false for {pageType.Name}");
+                            }
+                            visited.Add(pageType.Name);
+                        }
+
+                        var glossaryPage = _bootstrapper.Services.GetRequiredService<GlossaryPage>();
+                        string payload = string.Join(Environment.NewLine, new[]
+                        {
+                            "STATUS=OK",
+                            $"APP_VERSION={_bootstrapper.AppVersion}",
+                            $"GLOSSARY_COUNT={initialGlossaryCount}",
+                            $"FINAL_PAGE={glossaryPage.GetType().Name}",
+                            $"VISITED={string.Join(",", visited)}"
+                        });
+                        WriteFileAtomic(probePagesOut, payload);
+                        Shutdown(0);
+                    }
+                    catch (Exception navEx)
+                    {
+                        LogUnhandledException("ProbePages", navEx, isTerminating: true);
+                        string safe = _redactor.Redact(navEx.Message).Replace("\r", " ").Replace("\n", " ");
+                        WriteFileAtomic(probePagesOut, $"STATUS=FAIL|{safe}");
+                        Shutdown(1);
                     }
                 };
             }
@@ -101,7 +166,7 @@ public partial class App : Application
 
             mainWindow.Show();
 
-            if (_bootstrapper.IsFirstRun && string.IsNullOrWhiteSpace(probeOut) && !verifyExit)
+            if (_bootstrapper.IsFirstRun && string.IsNullOrWhiteSpace(probeOut) && string.IsNullOrWhiteSpace(probePagesOut) && !verifyExit)
             {
                 var wizard = new FirstRunWizard(
                     _bootstrapper.Services.GetRequiredService<ShellContext>(),
@@ -151,6 +216,8 @@ public partial class App : Application
             return;
         }
 
+        e.Handled = true;
+
         // Prevent re-entrant MessageBox storms; keep app alive when recoverable.
         if (Interlocked.CompareExchange(ref _handlingUiException, 1, 0) == 0)
         {
@@ -168,8 +235,6 @@ public partial class App : Application
                 Interlocked.Exchange(ref _handlingUiException, 0);
             }
         }
-
-        e.Handled = true;
     }
 
     private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)

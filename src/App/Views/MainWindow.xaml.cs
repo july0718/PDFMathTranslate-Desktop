@@ -57,6 +57,11 @@ public partial class MainWindow : FluentWindow
         RootNavigation.Navigate(typeof(GlossaryPage));
     }
 
+    public bool NavigateToPage(Type pageType)
+    {
+        return RootNavigation.Navigate(pageType);
+    }
+
     public void NavigateToViewer(string? sourcePath, string? monoPath, string? dualPath)
     {
         _viewerViewModel.LoadFromTranslation(sourcePath, monoPath, dualPath);
