@@ -16,31 +16,9 @@ namespace PDFMathTranslate.App.Tests;
 /// </summary>
 public sealed class PageXamlLoadTests
 {
-    private static void RunSta(Action body)
-    {
-        Exception? error = null;
-        var thread = new Thread(() =>
-        {
-            try { body(); }
-            catch (Exception ex) { error = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "STA test timed out");
-        if (error is not null) throw new Xunit.Sdk.XunitException("STA failure: " + error);
-    }
+    private static void RunSta(Action body) => WpfTestDispatcher.Invoke(body);
 
-    private static void EnsureAppResources()
-    {
-        if (Application.Current is null)
-        {
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var rd = new ResourceDictionary();
-            rd.MergedDictionaries.Add(new Wpf.Ui.Markup.ThemesDictionary { Theme = Wpf.Ui.Appearance.ApplicationTheme.Light });
-            rd.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
-            app.Resources = rd;
-        }
-    }
+    private static void EnsureAppResources() { }
 
     [Fact]
     public void GlossaryPage_LoadsWithZeroGlossaries_AndAfterRefresh()

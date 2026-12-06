@@ -691,7 +691,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         CurrentAppVersionDisplay = "v" + _shellContext.AppVersion;
         try
         {
-            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, EngineManager.DefaultDesktopRepo);
+            var em = new EngineManager(_shellContext.InstallRoot);
+            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, em.DesktopRepo);
             _previousBackupDir = mgr.GetPreviousBackupDir(out string prevVer);
             PreviousBackupVersion = prevVer ?? string.Empty;
             HasPreviousBackup = !string.IsNullOrEmpty(_previousBackupDir) && Directory.Exists(_previousBackupDir);
@@ -737,7 +738,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
-            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, EngineManager.DefaultDesktopRepo);
+            var em = new EngineManager(_shellContext.InstallRoot);
+            var mgr = new AppUpdateManager(_shellContext.InstallRoot, _shellContext.AppVersion, em.DesktopRepo);
             mgr.LaunchUpdaterForRollback(_previousBackupDir, PreviousBackupVersion, Environment.ProcessId);
             Application.Current?.Shutdown(0);
         }

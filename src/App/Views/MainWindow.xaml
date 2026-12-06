@@ -58,15 +58,15 @@
                                        Icon="{ui:SymbolIcon Settings24}" />
                 <ui:NavigationViewItem x:Name="NavEngineItem"
                                        Content="번역 엔진"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:EnginePage}"
                                        Icon="{ui:SymbolIcon Cube24}" />
                 <ui:NavigationViewItem x:Name="NavMaintenanceItem"
                                        Content="업데이트·유지보수"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:MaintenancePage}"
                                        Icon="{ui:SymbolIcon Wrench24}" />
                 <ui:NavigationViewItem x:Name="NavLegacyWebUiItem"
                                        Content="레거시 WebUI"
-                                       TargetPageType="{x:Type views:PlaceholderPage}"
+                                       TargetPageType="{x:Type views:LegacyWebUiPage}"
                                        Icon="{ui:SymbolIcon Globe24}" />
             </ui:NavigationView.FooterMenuItems>
         </ui:NavigationView>
@@ -89,6 +89,13 @@
                            Text="{Binding ActiveJobSummaryText}"
                            FontSize="12"
                            Opacity="0.85"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Left"
+                           Margin="16,0,0,0"
+                           Text="{Binding LegacySessionBadgeText}"
+                           Foreground="DarkOrange"
+                           FontWeight="SemiBold"
+                           FontSize="12"
                            VerticalAlignment="Center" />
                 <TextBlock DockPanel.Dock="Right"
                            Text="{Binding AppVersionText}"

@@ -105,7 +105,30 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<IJobStore>(_ => new SqliteJobStore(userDataRoot, redactor));
         builder.Services.AddSingleton<IJobEventLog, RedactedJobEventLog>();
         builder.Services.AddSingleton(_ => new ActivityRegistry(installRoot, userDataRoot));
+        builder.Services.AddSingleton<AppActivityTracker>();
         builder.Services.AddSingleton<IActivityGate>(_ => new ActivityGate(installRoot, userDataRoot));
+        builder.Services.AddSingleton<IDesktopLifecycleFacade>(sp => new LifecycleFacade(
+            installRoot,
+            userDataRoot,
+            appVersion,
+            sp.GetRequiredService<IActivityGate>(),
+            sp.GetRequiredService<LogRedactor>(),
+            bridgeScriptPath));
+        builder.Services.AddSingleton<ILifecycleFacade>(sp => sp.GetRequiredService<IDesktopLifecycleFacade>());
+        builder.Services.AddSingleton<ILegacyWebUiHost>(sp =>
+        {
+            var tracker = sp.GetRequiredService<AppActivityTracker>();
+            var shellVm = sp.GetRequiredService<ShellViewModel>();
+            tracker.LegacyWebUiActiveChanged += active =>
+            {
+                var disp = System.Windows.Application.Current?.Dispatcher;
+                if (disp is not null && !disp.CheckAccess())
+                    disp.BeginInvoke(() => shellVm.SetLegacyWebUiActive(active));
+                else
+                    shellVm.SetLegacyWebUiActive(active);
+            };
+            return new LegacyWebUiHost(tracker);
+        });
         builder.Services.AddSingleton(sp => new SettingsService(sp.GetRequiredService<ISettingsStore>()));
         builder.Services.AddSingleton<OutputMover>();
         builder.Services.AddSingleton(new ShellContext(appVersion, installRoot, userDataRoot, engine, isCustomUserDataRoot));
@@ -127,7 +150,7 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton(sp =>
         {
             var mover = sp.GetRequiredService<OutputMover>();
-            var activity = sp.GetRequiredService<ActivityRegistry>();
+            var activityTracker = sp.GetRequiredService<AppActivityTracker>();
             var shellVm = sp.GetRequiredService<ShellViewModel>();
             return new JobCoordinator(
                 sp.GetRequiredService<IJobStore>(),
@@ -146,7 +169,7 @@ public sealed class Bootstrapper : IAsyncDisposable
                         State = j.State.ToString(),
                         Since = (j.StartedAt ?? j.EnqueuedAt).ToString("O")
                     }).ToList();
-                    activity.UpdateActivity(entries, legacyWebUiActive: false);
+                    activityTracker.UpdateActiveJobs(entries);
                     if (activeJobs.Count > 0)
                     {
                         var top = activeJobs[0];
@@ -224,6 +247,13 @@ public sealed class Bootstrapper : IAsyncDisposable
             sp.GetRequiredService<TranslateViewModel>(),
             sp.GetRequiredService<ShellContext>()));
 
+        builder.Services.AddSingleton<EngineViewModel>();
+        builder.Services.AddSingleton(sp => new AppUpdateViewModel(
+            sp.GetRequiredService<IDesktopLifecycleFacade>(),
+            sp.GetRequiredService<TranslationQueueService>()));
+        builder.Services.AddSingleton<MaintenanceViewModel>();
+        builder.Services.AddSingleton<LegacyWebUiViewModel>();
+
         builder.Services.AddSingleton<INavigationViewPageProvider, DiNavigationViewPageProvider>();
         builder.Services.AddSingleton<TranslatePage>();
         builder.Services.AddSingleton<QueuePage>();
@@ -231,6 +261,10 @@ public sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<ViewerPage>();
         builder.Services.AddSingleton<GlossaryPage>();
         builder.Services.AddSingleton<SettingsPage>();
+        builder.Services.AddSingleton<EnginePage>();
+        builder.Services.AddSingleton<AppUpdatePage>();
+        builder.Services.AddSingleton<MaintenancePage>();
+        builder.Services.AddSingleton<LegacyWebUiPage>();
         builder.Services.AddTransient<PlaceholderPage>();
         builder.Services.AddSingleton<MainWindow>();
 
@@ -280,6 +314,13 @@ public sealed class Bootstrapper : IAsyncDisposable
         {
             var coordinator = _host.Services.GetService<JobCoordinator>();
             if (coordinator is not null) await coordinator.DisposeAsync();
+        }
+        catch { }
+
+        try
+        {
+            var legacyHost = _host.Services.GetService<ILegacyWebUiHost>();
+            legacyHost?.Dispose();
         }
         catch { }
 

@@ -64,6 +64,7 @@ public sealed record LoggingSettings
 public sealed record AdvancedSettings
 {
     public int LegacyWebUiPort { get; init; } = 7860;
+    public bool LegacyWebUiConsentAccepted { get; init; }
     public bool KeepJobWorkDirOnFailure { get; init; }
     public int BridgeStartTimeoutSec { get; init; } = 60;
 }

@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PDFMathTranslate.App.Views;
+using PDFMathTranslate.Infrastructure.Lifecycle;
 using PDFMathTranslate.Infrastructure.Logging;
 
 namespace PDFMathTranslate.App;
@@ -64,7 +65,7 @@ public partial class App : Application
                 {
                     try
                     {
-                        WriteFileAtomic(verifyOut, $"OK|{_bootstrapper.AppVersion}");
+                        UpdateHandshakeWriter.WriteSuccess(verifyOut, _bootstrapper.AppVersion);
                     }
                     finally
                     {
@@ -98,7 +99,9 @@ public partial class App : Application
                             typeof(QueuePage),
                             typeof(HistoryPage),
                             typeof(SettingsPage),
-                            typeof(PlaceholderPage),
+                            typeof(EnginePage),
+                            typeof(MaintenancePage),
+                            typeof(LegacyWebUiPage),
                             typeof(TranslatePage),
                             typeof(ViewerPage),
                             typeof(GlossaryPage)
@@ -126,14 +129,14 @@ public partial class App : Application
                             $"FINAL_PAGE={glossaryPage.GetType().Name}",
                             $"VISITED={string.Join(",", visited)}"
                         });
-                        WriteFileAtomic(probePagesOut, payload);
+                        UpdateHandshakeWriter.WriteAtomic(probePagesOut, payload);
                         Shutdown(0);
                     }
                     catch (Exception navEx)
                     {
                         LogUnhandledException("ProbePages", navEx, isTerminating: true);
                         string safe = _redactor.Redact(navEx.Message).Replace("\r", " ").Replace("\n", " ");
-                        WriteFileAtomic(probePagesOut, $"STATUS=FAIL|{safe}");
+                        UpdateHandshakeWriter.WriteAtomic(probePagesOut, $"STATUS=FAIL|{safe}");
                         Shutdown(1);
                     }
                 };
@@ -155,7 +158,7 @@ public partial class App : Application
                             $"INSTALL_ROOT={_bootstrapper.InstallRoot}",
                             $"MUTEX={_bootstrapper.SingleInstanceMutexName}"
                         });
-                        WriteFileAtomic(probeOut, payload);
+                        UpdateHandshakeWriter.WriteAtomic(probeOut, payload);
                     }
                     finally
                     {
@@ -189,8 +192,7 @@ public partial class App : Application
             {
                 try
                 {
-                    string safeMsg = _redactor.Redact(ex.Message).Replace("\r", " ").Replace("\n", " ");
-                    WriteFileAtomic(verifyOut, $"FAIL|{safeMsg}");
+                    UpdateHandshakeWriter.WriteFailure(verifyOut, _redactor.Redact(ex.Message));
                 }
                 catch { }
             }
@@ -274,18 +276,6 @@ public partial class App : Application
 
     public static string FormatRedactedException(Exception ex, LogRedactor redactor)
         => redactor.Redact(ex.ToString());
-
-    private static void WriteFileAtomic(string path, string content)
-    {
-        string? dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        string tmp = path + ".tmp";
-        File.WriteAllText(tmp, content, new UTF8Encoding(false));
-        if (File.Exists(path))
-            File.Replace(tmp, path, null);
-        else
-            File.Move(tmp, path);
-    }
 
     protected override async void OnExit(ExitEventArgs e)
     {
