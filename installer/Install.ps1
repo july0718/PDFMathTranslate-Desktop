@@ -15,6 +15,9 @@ param(
     [switch]$SkipWebView2Check,
     [switch]$SkipRegistry,
     [string]$RegistrySubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFMathTranslate-Desktop',
+    [switch]$ProvisionRuntime,
+    [switch]$SkipRuntimeProvision,
+    [string]$LocalRuntimeDir,
     [switch]$NonInteractive
 )
 
@@ -546,12 +549,28 @@ function Publish-Install([string]$Root, $Selected, [string]$ResolvedAppDir) {
         foreach ($name in $appFiles) {
             [IO.File]::Copy((Join-Path $ResolvedAppDir $name), (Join-Path $scratch $name), $false)
         }
+        $pkgManifestSrc = Join-Path $ResolvedAppDir 'app-files.json'
+        if ([IO.File]::Exists($pkgManifestSrc)) {
+            [IO.File]::Copy($pkgManifestSrc, (Join-Path $scratch 'app-files.json'), $true)
+        }
+        $v2AppSrc = Join-Path $ResolvedAppDir ("app\" + $appVersion)
+        $hasV2App = [IO.Directory]::Exists($v2AppSrc) -and [IO.File]::Exists((Join-Path $v2AppSrc 'PDFMathTranslate.App.exe'))
+        if ($hasV2App) {
+            $v2AppDest = Join-Path $scratch ("app\" + $appVersion)
+            [void][IO.Directory]::CreateDirectory($v2AppDest)
+            Copy-Item -Path (Join-Path $v2AppSrc '*') -Destination $v2AppDest -Recurse -Force
+        }
         $receipt = [ordered]@{
             product = 'PDFMathTranslate-Desktop'
-            format = 2
+            format = if ($hasV2App) { 3 } else { 2 }
             appVersion = $appVersion
             activeTag = $tag
             release = $stableReleaseName
+        }
+        if ($hasV2App) {
+            $receipt['activeAppDir'] = "app/$appVersion"
+            $receipt['previousAppDir'] = ''
+            $receipt['runtimeVersion'] = '10.0.15'
         }
         [IO.File]::WriteAllText((Join-Path $scratch $marker), ($receipt | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
         Move-DirectoryWithRetry $scratch $Root
@@ -571,7 +590,7 @@ function Confirm-OrUpgradeExisting([string]$Root, [string]$ResolvedAppDir) {
         throw "설치 경로를 다른 파일이 사용 중입니다. -InstallRoot로 새 폴더를 지정해 주세요. $Root"
     }
     $receipt = [IO.File]::ReadAllText($receiptFile) | ConvertFrom-Json
-    if ($receipt.product -ne 'PDFMathTranslate-Desktop' -or ($receipt.format -ne 1 -and $receipt.format -ne 2)) {
+    if ($receipt.product -ne 'PDFMathTranslate-Desktop' -or ($receipt.format -ne 1 -and $receipt.format -ne 2 -and $receipt.format -ne 3)) {
         throw '다른 설치 기록이 있습니다. -InstallRoot로 새 폴더를 지정해 주세요.'
     }
 
@@ -641,14 +660,30 @@ function Confirm-OrUpgradeExisting([string]$Root, [string]$ResolvedAppDir) {
     foreach ($name in $appFiles) {
         Copy-Item -LiteralPath (Join-Path $ResolvedAppDir $name) -Destination (Join-Path $Root $name) -Force
     }
+    $pkgManifestSrc = Join-Path $ResolvedAppDir 'app-files.json'
+    if ([IO.File]::Exists($pkgManifestSrc)) {
+        Copy-Item -LiteralPath $pkgManifestSrc -Destination (Join-Path $Root 'app-files.json') -Force
+    }
+    $v2AppSrc = Join-Path $ResolvedAppDir ("app\" + $appVersion)
+    $hasV2App = [IO.Directory]::Exists($v2AppSrc) -and [IO.File]::Exists((Join-Path $v2AppSrc 'PDFMathTranslate.App.exe'))
+    if ($hasV2App) {
+        $v2AppDest = Join-Path $Root ("app\" + $appVersion)
+        [void][IO.Directory]::CreateDirectory($v2AppDest)
+        Copy-Item -Path (Join-Path $v2AppSrc '*') -Destination $v2AppDest -Recurse -Force
+    }
 
     $newReceipt = [ordered]@{
         product = 'PDFMathTranslate-Desktop'
-        format = 2
+        format = if ($hasV2App) { 3 } else { 2 }
         appVersion = $appVersion
         previousAppVersion = if ($receipt.appVersion) { [string]$receipt.appVersion } else { '1.0.0' }
         activeTag = $tag
         release = if ($receipt.release) { [string]$receipt.release } else { $stableReleaseName }
+    }
+    if ($hasV2App) {
+        $newReceipt['activeAppDir'] = "app/$appVersion"
+        $newReceipt['previousAppDir'] = if ($receipt.activeAppDir) { [string]$receipt.activeAppDir } else { '' }
+        $newReceipt['runtimeVersion'] = '10.0.15'
     }
     [IO.File]::WriteAllText($receiptFile, ($newReceipt | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     Write-Host "v$appVersion 업그레이드 완료: $Root"
@@ -717,6 +752,23 @@ try {
         $downloadTempDir = Join-Path ([IO.Path]::GetTempPath()) ('pmt-download-' + [Guid]::NewGuid().ToString('N'))
         $selected = Select-OrDownloadSource -DownloadTempDir $downloadTempDir
         Publish-Install $rootPath $selected $resolvedAppDir
+    }
+
+    $installedV2App = Join-Path $rootPath ("app\" + $appVersion + "\PDFMathTranslate.App.exe")
+    $shouldProvisionRuntime = [IO.File]::Exists($installedV2App) -and (-not $SkipRuntimeProvision) -and ($ProvisionRuntime -or $AutoDownload -or (-not [string]::IsNullOrWhiteSpace($LocalRuntimeDir)) -or (-not $NonInteractive))
+    if ($shouldProvisionRuntime) {
+        $updPath = Join-Path $rootPath $updater
+        if ([IO.File]::Exists($updPath)) {
+            Write-Host '앱 전용 .NET 10 런타임 확인 및 구성 중...'
+            $rtArgs = @('--provision-runtime', '--install-root', $rootPath)
+            if (-not [string]::IsNullOrWhiteSpace($LocalRuntimeDir)) {
+                $rtArgs += @('--local-runtime-dir', $LocalRuntimeDir)
+            }
+            & $updPath @rtArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "앱 전용 .NET 10 런타임 구성에 실패했습니다 (종료 코드 $LASTEXITCODE)."
+            }
+        }
     }
 
     $shell = New-Object -ComObject WScript.Shell

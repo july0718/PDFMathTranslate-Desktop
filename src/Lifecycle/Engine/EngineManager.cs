@@ -906,6 +906,27 @@ public sealed class EngineManager
         {
             string full = Path.GetFullPath(dir);
             if (keep.Contains(full)) continue;
+            // D-02: Preserve any user outputs in <ver>\pdf2zh\pdf2zh_files into <root>\userdata\legacy-results\<ver>\ BEFORE deleting
+            string verName = Path.GetFileName(full);
+            string pdfFilesDir = Path.Combine(full, @"pdf2zh\pdf2zh_files");
+            if (Directory.Exists(pdfFilesDir))
+            {
+                string[] outputFiles = Directory.GetFiles(pdfFilesDir, "*", SearchOption.AllDirectories);
+                if (outputFiles.Length > 0)
+                {
+                    string preserveDest = Path.Combine(rootDir, @"userdata\legacy-results", verName);
+                    foreach (string srcFile in outputFiles)
+                    {
+                        string rel = srcFile.Substring(pdfFilesDir.Length).TrimStart('\\');
+                        string destFile = Path.Combine(preserveDest, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(destFile));
+                        File.Copy(srcFile, destFile, true);
+                        if (!File.Exists(destFile) || new FileInfo(destFile).Length != new FileInfo(srcFile).Length)
+                            throw new IOException("이전 엔진 결과물 보존 검증 실패: " + destFile);
+                    }
+                    LogUpdate("이전 엔진(" + verName + ") 결과물 " + outputFiles.Length + "건을 userdata\\legacy-results\\" + verName + " 로 안전 이관했습니다.");
+                }
+            }
             try { Directory.Delete(full, true); removed++; } catch { }
         }
         return removed;
@@ -926,9 +947,8 @@ public sealed class EngineManager
         };
         string json = JsonCompat.Serialize(state);
         string temp = activeFile + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-        File.WriteAllText(temp, json, Encoding.UTF8);
-        if (File.Exists(activeFile)) File.Delete(activeFile);
-        File.Move(temp, activeFile);
+        File.WriteAllText(temp, json, new UTF8Encoding(false));
+        UpdateCoordinator.ReplaceFileWithRetry(temp, activeFile);
     }
 
     private string MakeRelativeIfUnderRoot(string path)

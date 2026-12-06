@@ -37,6 +37,7 @@ public sealed class DiagItem
 public sealed class StorageBreakdown
 {
     public long CurrentAppBytes { get; set; }
+    public long AppRuntimeBytes { get; set; }
     public long ActiveEngineBytes { get; set; }
     public long InactiveEnginesBytes { get; set; }
     public int InactiveEnginesCount { get; set; }
@@ -46,14 +47,15 @@ public sealed class StorageBreakdown
     public long TempStagingBytes { get; set; }
     public long LogsBytes { get; set; }
     public long WebView2Bytes { get; set; }
+    public long UserDataBytes { get; set; }
     public long TranslatedPdfsBytes { get; set; }
     public long TotalBytes
     {
         get
         {
-            return CurrentAppBytes + ActiveEngineBytes + InactiveEnginesBytes +
+            return CurrentAppBytes + AppRuntimeBytes + ActiveEngineBytes + InactiveEnginesBytes +
                    AppBackupsBytes + DownloadCacheBytes + TempStagingBytes +
-                   LogsBytes + WebView2Bytes + TranslatedPdfsBytes;
+                   LogsBytes + WebView2Bytes + UserDataBytes + TranslatedPdfsBytes;
         }
     }
 
@@ -76,6 +78,7 @@ public sealed class UninstallOptions
     public bool RemoveCache { get; set; }
     public bool RemoveLogs { get; set; }
     public bool RemoveWebView2 { get; set; }
+    public bool RemoveUserData { get; set; }
     public bool RemoveUserConfig { get; set; }
     public bool RemoveTranslatedPdfs { get; set; }
     public string DesktopDirectory { get; set; }
@@ -401,11 +404,14 @@ public static class StorageManager
             b.AppBackupsBytes = CalculateDirectorySizeSafe(appBackups);
             b.AppBackupsCount = Directory.GetDirectories(appBackups).Length;
         }
+        b.AppRuntimeBytes = CalculateDirectorySizeSafe(Path.Combine(root, "app"))
+                          + CalculateDirectorySizeSafe(Path.Combine(root, "dotnet"));
         b.DownloadCacheBytes = CalculateDirectorySizeSafe(Path.Combine(root, @"updates\app\cache"));
         b.TempStagingBytes = CalculateDirectorySizeSafe(Path.Combine(root, @"updates\app\staging"))
                            + CalculateDirectorySizeSafe(Path.Combine(root, @"updates\app\runner"));
         b.LogsBytes = CalculateDirectorySizeSafe(Path.Combine(root, "logs"));
         b.WebView2Bytes = CalculateDirectorySizeSafe(Path.Combine(root, "WebView2"));
+        b.UserDataBytes = CalculateDirectorySizeSafe(Path.Combine(root, "userdata"));
         return b;
     }
 
@@ -467,6 +473,28 @@ public static class EnvironmentDiagnostics
             Severity = !string.IsNullOrEmpty(wv2) ? DiagSeverity.Ok : DiagSeverity.Error,
             Detail = !string.IsNullOrEmpty(wv2) ? "설치됨 (v" + wv2 + ")" : "미설치",
             Remediation = !string.IsNullOrEmpty(wv2) ? "" : "https://go.microsoft.com/fwlink/p/?LinkId=2124703 에서 설치해 주세요."
+        });
+
+        // 2b. App-Private .NET 10 Runtime
+        bool dotnetOk = RuntimeManager.IsRuntimeInstalled(root);
+        string dotnetVer = RuntimeManager.GetInstalledRuntimeVersion(root);
+        items.Add(new DiagItem
+        {
+            Name = ".NET 10 앱 전용 런타임",
+            Severity = dotnetOk ? DiagSeverity.Ok : DiagSeverity.Warning,
+            Detail = dotnetOk ? "설치됨 (v" + dotnetVer + ", <설치폴더>\\dotnet)" : "미설치 또는 불완전",
+            Remediation = dotnetOk ? "" : "PDFMathTranslate-Updater.exe --provision-runtime 또는 유지보수 복구를 실행해 주세요."
+        });
+
+        // 2c. Activity Lock Status
+        string busyReason;
+        bool idle = ActivityRegistry.EnsureIdle(root, Path.Combine(root, "userdata"), out busyReason);
+        items.Add(new DiagItem
+        {
+            Name = "번역 작업 활동 상태",
+            Severity = idle ? DiagSeverity.Ok : DiagSeverity.Warning,
+            Detail = idle ? "유휴 (안전하게 업데이트·복구·제거 가능)" : "활성 (" + busyReason + ")",
+            Remediation = idle ? "" : "진행 중인 번역 작업을 마친 뒤 유지보수를 진행해 주세요."
         });
 
         // 3. VC++ Runtime x64
@@ -638,6 +666,16 @@ public static class RepairManager
                     UpdateCoordinator.CopyFileWithRetry(s, Path.Combine(root, name));
             }
 
+            // Copy v2 app\<ver> tree if present in repair source
+            string normVer = UpdateCoordinator.NormalizeVersion(appVersion);
+            string srcAppVerDir = Path.Combine(src, Path.Combine("app", normVer));
+            bool hasV2App = Directory.Exists(srcAppVerDir) && File.Exists(Path.Combine(srcAppVerDir, "PDFMathTranslate.App.exe"));
+            if (hasV2App)
+            {
+                string destAppVerDir = Path.Combine(root, Path.Combine("app", normVer));
+                CopyDirectorySafe(srcAppVerDir, destAppVerDir);
+            }
+
             // Ensure receipt exists and is valid
             string receiptPath = Path.Combine(root, "desktop-install.json");
             if (!File.Exists(receiptPath))
@@ -647,12 +685,23 @@ public static class RepairManager
                 var d = new Dictionary<string, object>
                 {
                     { "product", "PDFMathTranslate-Desktop" },
-                    { "format", 2 },
-                    { "appVersion", UpdateCoordinator.NormalizeVersion(appVersion) },
+                    { "format", hasV2App ? 3 : 2 },
+                    { "appVersion", normVer },
                     { "activeTag", eng.Tag == "미설치" ? EngineManager.DefaultStableTag : eng.Tag },
                     { "release", "pdf2zh-v2.10.2-BabelDOC-v0.7.1-with-assets-win64" }
                 };
-                File.WriteAllText(receiptPath, JsonCompat.Serialize(d), Encoding.UTF8);
+                if (hasV2App)
+                {
+                    d["activeAppDir"] = "app/" + normVer;
+                    d["runtimeVersion"] = RuntimeManager.GetInstalledRuntimeVersion(root);
+                }
+                string tmp = receiptPath + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                File.WriteAllText(tmp, JsonCompat.Serialize(d), new UTF8Encoding(false));
+                UpdateCoordinator.ReplaceFileWithRetry(tmp, receiptPath);
+            }
+            else if (hasV2App)
+            {
+                UpdateCoordinator.UpdateReceiptAppVersionV2(root, normVer, null, "app/" + normVer, null, RuntimeManager.GetInstalledRuntimeVersion(root));
             }
             else
             {
@@ -670,6 +719,20 @@ public static class RepairManager
 
             UpdateCoordinator.LogAppUpdate(root, "데스크톱 앱 복구 완료 (원본: " + src + ")");
             return "데스크톱 앱 파일, 바로가기 및 Windows 설치 등록을 복구했습니다.";
+        }
+    }
+
+    private static void CopyDirectorySafe(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        UpdateCoordinator.AssertNotReparsePoint(destDir);
+        foreach (string file in Directory.GetFiles(sourceDir))
+        {
+            UpdateCoordinator.CopyFileWithRetry(file, Path.Combine(destDir, Path.GetFileName(file)));
+        }
+        foreach (string sub in Directory.GetDirectories(sourceDir))
+        {
+            CopyDirectorySafe(sub, Path.Combine(destDir, Path.GetFileName(sub)));
         }
     }
 }
@@ -726,6 +789,7 @@ public static class UninstallManager
             bool removeCache = opts.Mode == UninstallMode.AppAndEngine || (opts.Mode == UninstallMode.CustomFull && opts.RemoveCache);
             bool removeLogs = opts.Mode == UninstallMode.CustomFull && opts.RemoveLogs;
             bool removeWebView2 = opts.Mode == UninstallMode.CustomFull && opts.RemoveWebView2;
+            bool removeUserData = opts.Mode == UninstallMode.CustomFull && opts.RemoveUserData;
             bool preservePdfs = !(opts.Mode == UninstallMode.CustomFull && opts.RemoveTranslatedPdfs);
 
             // 1. Preserve translated PDFs out of engine folder BEFORE deleting engine
@@ -765,12 +829,15 @@ public static class UninstallManager
                 catch { res.RemainingItems.Add(receipt); }
             }
 
-            // 5. Optional allow-listed subdirectories
+            // 5. v2 app/ and dotnet/ binaries (always part of app payload, never user data) + optional allow-listed subdirectories
+            DeleteSubdirSafe(root, "app", res);
+            DeleteSubdirSafe(root, "dotnet", res);
             if (removeEngine) DeleteSubdirSafe(root, "runtime", res);
             if (removeBackups) DeleteSubdirSafe(root, "backups", res);
             if (removeCache) DeleteSubdirSafe(root, "updates", res);
             if (removeLogs) DeleteSubdirSafe(root, "logs", res);
             if (removeWebView2) DeleteSubdirSafe(root, "WebView2", res);
+            if (removeUserData) DeleteSubdirSafe(root, "userdata", res);
 
             // 6. Remove root dir ONLY if completely empty (never force-delete unrelated files!)
             try

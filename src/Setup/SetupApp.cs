@@ -55,7 +55,7 @@ internal static class SetupProgram
                     Console.WriteLine(msg);
                     return 0;
                 }
-                return RunSilentInstall(payloadDir, installRoot, GetOpt(opts, "--source-path"), opts.ContainsKey("--auto-download"), opts.ContainsKey("--upgrade"), deskDir, menuDir, regSubKey);
+                return RunSilentInstall(payloadDir, installRoot, GetOpt(opts, "--source-path"), opts.ContainsKey("--auto-download"), opts.ContainsKey("--upgrade"), deskDir, menuDir, regSubKey, GetOpt(opts, "--local-runtime-dir"), opts.ContainsKey("--provision-runtime"), opts.ContainsKey("--skip-runtime"));
             }
 
             Application.EnableVisualStyles();
@@ -105,7 +105,7 @@ internal static class SetupProgram
         return temp;
     }
 
-    internal static int RunSilentInstall(string payloadDir, string installRoot, string sourcePath, bool autoDownload, bool upgrade, string deskDir, string menuDir, string regSubKey)
+    internal static int RunSilentInstall(string payloadDir, string installRoot, string sourcePath, bool autoDownload, bool upgrade, string deskDir, string menuDir, string regSubKey, string localRuntimeDir, bool provisionRuntime, bool skipRuntime)
     {
         string ps1 = Path.Combine(payloadDir, "Install.ps1");
         string winPs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe");
@@ -117,6 +117,9 @@ internal static class SetupProgram
         if (!string.IsNullOrWhiteSpace(sourcePath)) sb.Append(" -SourcePath \"").Append(sourcePath).Append("\"");
         if (autoDownload) sb.Append(" -AutoDownload");
         if (upgrade) sb.Append(" -Upgrade");
+        if (provisionRuntime) sb.Append(" -ProvisionRuntime");
+        if (skipRuntime) sb.Append(" -SkipRuntimeProvision");
+        if (!string.IsNullOrWhiteSpace(localRuntimeDir)) sb.Append(" -LocalRuntimeDir \"").Append(localRuntimeDir).Append("\"");
         if (regSubKey == "SKIP") sb.Append(" -SkipRegistry");
         else if (!string.IsNullOrWhiteSpace(regSubKey)) sb.Append(" -RegistrySubKey \"").Append(regSubKey).Append("\"");
 
@@ -305,8 +308,13 @@ internal sealed class SetupWizardForm : Form
             lv.Columns.Add("상태", 70); lv.Columns.Add("항목", 210); lv.Columns.Add("결과", 290);
             string wv2 = RuntimeEnvironmentCheck.GetWebView2Version();
             string vc = RuntimeEnvironmentCheck.GetVcRedistX64Version();
+            bool dotnetInstalled = RuntimeManager.IsRuntimeInstalled(installRoot);
+            string setupDir = AppDomain.CurrentDomain.BaseDirectory;
+            bool hasOfflineRuntime = File.Exists(Path.Combine(setupDir, "windowsdesktop-runtime-10.0.15-win-x64.zip"))
+                                  && File.Exists(Path.Combine(setupDir, "dotnet-runtime-10.0.15-win-x64.zip"));
             long freeGb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(installRoot))).AvailableFreeSpace / (1024L * 1024L * 1024L);
             lv.Items.Add(new ListViewItem(new[] { Environment.Is64BitOperatingSystem ? "정상" : "오류", "Windows x64", Environment.OSVersion.VersionString }));
+            lv.Items.Add(new ListViewItem(new[] { "정상", ".NET 10 앱 전용 런타임", dotnetInstalled ? "설치됨 (v" + RuntimeManager.GetInstalledRuntimeVersion(installRoot) + ")" : (hasOfflineRuntime ? "오프라인 패키지 감지됨 (SHA-512 검증 후 설치)" : "설치 시 Microsoft 공식 서버에서 자동 설치 (SHA-512 검증)") }));
             lv.Items.Add(new ListViewItem(new[] { !string.IsNullOrEmpty(wv2) ? "정상" : "주의", "WebView2 Runtime", !string.IsNullOrEmpty(wv2) ? "v" + wv2 : "미설치 (공식 설치 필요)" }));
             lv.Items.Add(new ListViewItem(new[] { !string.IsNullOrEmpty(vc) ? "정상" : "주의", "VC++ 2015-2022 x64", !string.IsNullOrEmpty(vc) ? vc : "미감지 (엔진 실행 시 필요할 수 있음)" }));
             lv.Items.Add(new ListViewItem(new[] { freeGb >= 2 ? "정상" : "주의", "디스크 여유 공간", "약 " + freeGb + " GB (권장 2 GB 이상)" }));
@@ -405,6 +413,13 @@ internal sealed class SetupWizardForm : Form
             {
                 sb.Append(" -AutoDownload");
                 if (engineChoice == "Latest") sb.Append(" -EngineChannel Latest");
+            }
+            sb.Append(" -ProvisionRuntime");
+            string setupDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (File.Exists(Path.Combine(setupDir, "windowsdesktop-runtime-10.0.15-win-x64.zip"))
+                && File.Exists(Path.Combine(setupDir, "dotnet-runtime-10.0.15-win-x64.zip")))
+            {
+                sb.Append(" -LocalRuntimeDir \"").Append(setupDir.TrimEnd('\\')).Append("\"");
             }
             if (regSubKey == "SKIP") sb.Append(" -SkipRegistry");
             else if (!string.IsNullOrWhiteSpace(regSubKey)) sb.Append(" -RegistrySubKey \"").Append(regSubKey).Append("\"");
