@@ -79,6 +79,28 @@ v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사
    - **안전성 검증 (`MIG_01_LiveParentProcess_WaitsThenFailsSafelyOrSucceedsOnExit`)**: v2 `Updater`는 `--parent-pid`가 살아 있는 동안 기본 45초(`--wait-parent-timeout` 조정 가능) 동안 10초 간격으로 로그를 남기며 대기한다. 제한 시간 내 사용자가 대화상자를 닫아 `v1.3.0`이 종료되면 업데이트를 정상 완료하고, 끝내 종료되지 않으면 루트 파일·영수증을 **단 1바이트도 수정하지 않은 채** `update-state.json`(`State=Failed`, `Phase=ParentExitTimeout`)과 상세 로그를 기록하고 안전 종료한다(기존 프로세스가 살아 있으면 중복 실행도 생략).
    - 또한 Sandbox MIG 테스트 환경(`.wsb`)은 호스트의 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`)을 읽기 전용(`C:\MigTest\engine\pdf2zh`)으로 매핑해 정상 작동하는 `v1.3.0` 환경에서 MIG-01·05·07을 검증하도록 개선했다.
 
+### 2.5 Sandbox MIG-01 2차 실패 원인 규명 (`diag\` 분석) 및 근본 수정
+2차 Sandbox 실행(`v2.0.0-migtest.2`, `.devenv\work\mig01-sandbox\out\diag\`)에서는 1차 수정(`recoveredTrailingSlash=True`)이 정상 작동하여 `Updater`가 `.NET 10.0.15` 런타임 다운로드·설치까지 완료했으나, 아래 3가지 원인으로 실패했다:
+
+1. **`v1.3.0` 업데이트 클릭 후 종료 시 발생하는 예외의 정확한 위치 (`v1.3.0:src/Desktop.cs:506` → `Desktop.cs:62-64`)**:
+   - `AppUpdateDialog.RunDownloadAndUpdateAsync()`(`src/AppUpdateDialog.cs:254-256`)가 `ExitForAppUpdate()`(`src/Desktop.cs:346-356`)를 호출하고, `ExitForAppUpdate()`가 `backend.StopOwned()` 및 종료 로그 기록 후 `Close()`(`Desktop.cs:355`)를 호출한다.
+   - 비모달 WinForms `Form.Close()`가 **1차 `DesktopWindow.Dispose(true)`**를 실행하면, `Desktop.cs:506`의 `tray.Dispose()`가 .NET Framework 4.8 `NotifyIcon` 내부에서 `tray.ContextMenuStrip`을 `null`로 초기화한다.
+   - 직후 `Application.Run(form)`이 반환되고 `DesktopApp.Main`의 `using (var form = new DesktopWindow(...))`(`Desktop.cs:50`) 블록 종료 시 **2차 `DesktopWindow.Dispose(true)`**가 호출되면서, `readonly` 필드 `tray != null` 조건을 통과한 `Desktop.cs:506`이 `tray.ContextMenuStrip.Dispose()`를 `null` 참조로 호출해 `NullReferenceException`을 던진다.
+   - 이 예외는 `Application.Run` 바깥(`using` 종료)에서 발생하므로 `DesktopApp.Main`의 `catch (Exception ex)`(`Desktop.cs:62-64`)가 잡아 모달 오류 메시지박스를 띄우며, 백엔드 정리와 메인 창 종료가 이미 끝난 상태에서도 `v1.3.0` 프로세스(1차 `PID 9912`, 2차 `PID 4040`)의 종료를 차단한다(엔진 정상 여부와 무관하게 배포된 `v1.3.0` 바이너리에서 항상 발생).
+   - **해결**: v2 `UpdaterProgram.TryDismissKnownV130DisposeErrorDialog` 추가 — `fromVersion < 2.0.0`이고 대상 `PID`가 설치 경로의 `PDFMathTranslate-Desktop.exe`이며 `WindowsForms10.Window.*` 메인 창이 이미 모두 소멸(0개)되었고, 보이는 `#32770` `"PDFMathTranslate Desktop"` 대화상자의 자식 텍스트가 `NullReferenceException`(`"Object reference not set"` 또는 `"개체 참조"`)과 일치할 때만 로그를 남기고 `WM_COMMAND(IDOK)`를 전송해 `v1.3.0`이 `finally { instance.ReleaseMutex(); }`를 거쳐 정상 종료되도록 처리했다(`MIG_01_V130DisposeNullRefDialog_DismissedCleanlyAndOtherDialogsPreserved`로 정상 닫기 및 무관한 대화상자 미닫기 회귀 검증).
+
+2. **`19:13:45` 데스크톱 `PID 11236`의 실행 경위 및 `Microsoft.Web.WebView2.Core.dll` 점유**:
+   - 타임라인: `19:13:43.4`에 `PID 9912`가 종료된 직후 `Updater(PID 10812)`가 `.NET 10.0.15` 런타임을 백그라운드에서 다운로드·압축 해제(`19:13:43.468`~`19:13:46.263`, 화면 UI 없음)하는 도중인 `19:13:45.657`에 `PDFMathTranslate-Desktop.exe(PID 11236)`가 새로 시작되었다. `v1.3.0` 코드, `Updater`, `Run-Mig01-Sandbox.ps1` 전체의 `Process.Start` 경로에는 이 시점에 데스크톱을 실행하는 코드가 없으므로 외부 실행(창이 닫힌 뒤 바로가기 재실행 등)으로 확인된다.
+   - `PID 11236`은 `DesktopWindow` 생성 및 `Connect()` JIT 컴파일 과정에서 `Microsoft.Web.WebView2.Core.dll`을 이미지 섹션으로 로드해 파일 잠금을 유지했다.
+   - 그러나 기존 `UpdaterProgram.RunUpdate`는 `WaitForDesktopExit`를 **Step 1(`Preparing` 이전)에서만 1회 호출**하고 `Replacing` 직전에는 재검사하지 않았기 때문에, `19:13:46.291`에 `Replacing`으로 진입해 `Microsoft.Web.WebView2.Core.dll` 덮어쓰기를 20회 재시도(약 3초)한 뒤 `IOException`으로 자동 롤백했다(`19:13:49.591`, 롤백 중 `KillInstalledAppProcesses`가 `PID 11236`을 종료하고 `PID 4040` 재실행).
+   - **해결**:
+     - `UpdaterProgram.RunUpdate`의 `CreateAppBackup` 직후이자 `Replacing` 진입(`replacementStarted = true`) **직전**에 **2차 `WaitForDesktopExit` 게이트(`"파일 교체 직전"`)**를 추가하고, 감지된 설치 경로 프로세스의 `PID`·프로세스명을 로그에 명시하도록 보강했다(`MIG_01_DesktopLaunchedDuringPreparing_PreReplacingGateWaitsOrFailsSafely`).
+     - 루트 파일 교체(Step 6) 시 대상 파일과 스테이징 파일의 크기·SHA-256이 동일하면 불필요한 덮어쓰기를 건너뛰어(`"동일 루트 파일 유지(SHA-256 일치)"`) 변경 없는 WebView2 DLL 잠금 충돌을 원천 회피하도록 개선했다(`MIG_01_IdenticalWebView2DllLockedReadOnly_SkippedSafelyWhenSha256Matches`).
+
+3. **클린 Windows Sandbox 내 VC++ 2015–2022 x64 런타임 부재 (`pymupdf._extra` ImportError)**:
+   - `server-*.log` 확인 결과 클린 Sandbox에 VC++ 2015–2022 x64 재배포 패키지가 없어 `pdf2zh.exe`가 `ImportError: DLL load failed while importing _extra`로 즉시 종료되었다.
+   - **해결**: `scripts/Run-Mig01-Sandbox.ps1`에서 Sandbox 내부(WDAG 가드 이후) 시작 시 `HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64` 설치 여부를 점검하고, 미설치 시 마운트된 엔진 폴더(`C:\MigTest\engine\pdf2zh`)의 번들 `vc_redist17.x64.exe`를 무인 설치(`/install /quiet /norestart`)한 뒤 `v1.3.0`을 설치·실행하도록 보강했다. 또한 매 실행 시작 시 `$OutDir\diag`를 초기화해 직전 실행 로그가 섞이지 않도록 정리했다.
+
 ---
 
 ## 3. 보안·호환성 조건 준수 기록 (조건 A~E)

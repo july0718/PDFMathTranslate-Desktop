@@ -81,7 +81,7 @@ public sealed class UpdaterMigrationTests : IDisposable
         File.WriteAllText(Path.Combine(desktop, "PresentationFramework.dll"), "marker");
     }
 
-    private static void CompileMockExe(string outputExe, string version, string csharpBody)
+    private static void CompileMockExe(string outputExe, string version, string csharpBody, string extraCscArgs = "")
     {
         string csc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
         string srcFile = outputExe + ".cs";
@@ -90,7 +90,7 @@ public sealed class UpdaterMigrationTests : IDisposable
         File.WriteAllText(srcFile, fullSrc, new UTF8Encoding(false));
         try
         {
-            var psi = new ProcessStartInfo(csc, "/nologo /target:winexe /platform:x64 \"/out:" + outputExe + "\" \"" + srcFile + "\"")
+            var psi = new ProcessStartInfo(csc, "/nologo /target:winexe /platform:x64 " + extraCscArgs + " \"/out:" + outputExe + "\" \"" + srcFile + "\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -688,5 +688,283 @@ class LiveParent {
         {
             try { if (File.Exists(fallbackLog)) File.Delete(fallbackLog); } catch { }
         }
+    }
+
+    [Fact]
+    public void MIG_01_DesktopLaunchedDuringPreparing_PreReplacingGateWaitsOrFailsSafely()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        // Mock installed Desktop EXE that holds a read-only FileShare.Read lock on Microsoft.Web.WebView2.Core.dll
+        // for the specified duration (reproducing PID 11236 starting during Preparing runtime download).
+        const string lockingDesktopSrc = @"
+class LockingDesktop {
+    static int Main(string[] args) {
+        int holdMs = args.Length > 0 ? int.Parse(args[0]) : 1500;
+        string dll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ""Microsoft.Web.WebView2.Core.dll"");
+        using (var fs = new FileStream(dll, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            System.Threading.Thread.Sleep(holdMs);
+        }
+        return 0;
+    }
+}";
+
+        void RunScenario(string name, int holdMs, int waitTimeoutSec, bool expectSuccess)
+        {
+            string installRoot = Path.Combine(_workDir, name);
+            Directory.CreateDirectory(installRoot);
+            string origExe = Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe");
+            CompileMockExe(origExe, "1.3.0", lockingDesktopSrc);
+            string origExeHash = EngineManager.ComputeSha256(origExe);
+            File.Copy(builtUpdater, Path.Combine(installRoot, "PDFMathTranslate-Updater.exe"), true);
+            File.WriteAllText(Path.Combine(installRoot, "Microsoft.Web.WebView2.Core.dll"), "v130-webview2-core", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(installRoot, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+            string origReceipt = "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}";
+            File.WriteAllText(Path.Combine(installRoot, "desktop-install.json"), origReceipt, new UTF8Encoding(false));
+
+            int port = GetFreePort();
+            string baseUrl = "http://127.0.0.1:" + port;
+            var (rtDir, rtSpec) = CreateSyntheticRuntimeZips(name + "-rt", baseUrl);
+
+            string stagingDir = Path.Combine(installRoot, "updates", "app", "staging", "v-" + name, "extracted");
+            WriteMinimalRequiredRootFiles(stagingDir, "2.0.0", builtLauncher, builtUpdater);
+            // Make staged WebView2 DLL DIFFERENT from v1.3.0 so overwrite actually runs if gate did not protect it!
+            File.WriteAllText(Path.Combine(stagingDir, "Microsoft.Web.WebView2.Core.dll"), "v200-webview2-core-new", new UTF8Encoding(false));
+            CompileMockExe(Path.Combine(stagingDir, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+            File.WriteAllText(Path.Combine(stagingDir, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+            PackageManifest.WriteToDirectory(stagingDir, "2.0.0");
+
+            string runnerExe = Path.Combine(_workDir, "runner-" + name + ".exe");
+            File.Copy(builtUpdater, runnerExe, true);
+
+            Process? spawnedDuringPreparing = null;
+            int spawnedFlag = 0;
+
+            using var listener = new HttpListener();
+            listener.Prefixes.Add(baseUrl + "/");
+            listener.Start();
+            var serverThread = new Thread(() =>
+            {
+                while (listener.IsListening)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch { break; }
+
+                    string path = ctx.Request.Url!.AbsolutePath;
+                    string file = path.EndsWith("desk.zip", StringComparison.OrdinalIgnoreCase)
+                        ? Path.Combine(rtDir, "windowsdesktop-runtime-10.0.15-win-x64.zip")
+                        : Path.Combine(rtDir, "dotnet-runtime-10.0.15-win-x64.zip");
+
+                    // Spawn installed Desktop process mid-Preparing right before serving core.zip
+                    if (path.EndsWith("core.zip", StringComparison.OrdinalIgnoreCase) && Interlocked.Exchange(ref spawnedFlag, 1) == 0)
+                    {
+                        spawnedDuringPreparing = Process.Start(new ProcessStartInfo(origExe, holdMs.ToString())
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            WorkingDirectory = installRoot
+                        });
+                        Thread.Sleep(250); // Ensure child opened Microsoft.Web.WebView2.Core.dll
+                    }
+
+                    byte[] bytes = File.ReadAllBytes(file);
+                    ctx.Response.ContentLength64 = bytes.Length;
+                    ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                    ctx.Response.Close();
+                }
+            }) { IsBackground = true };
+            serverThread.Start();
+
+            try
+            {
+                string args = "--install-root \"" + installRoot + "\" --staging-dir \"" + stagingDir + "\" --target-version \"2.0.0-migtest.3\" --from-version \"1.3.0\" --parent-pid 0 --wait-parent-timeout " + waitTimeoutSec + " --no-relaunch-on-rollback --skip-registry --allow-local-http";
+                using var p = Process.Start(new ProcessStartInfo(runnerExe, args) { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(p.WaitForExit(45000));
+
+                string log = File.ReadAllText(Path.Combine(installRoot, "logs", "app-updates.log"), Encoding.UTF8);
+                Assert.Contains("파일 교체 직전", log, StringComparison.Ordinal);
+                Assert.NotNull(spawnedDuringPreparing);
+                Assert.Contains("PID=" + spawnedDuringPreparing!.Id, log, StringComparison.Ordinal);
+
+                if (expectSuccess)
+                {
+                    Assert.Equal(0, p.ExitCode);
+                    Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
+                    Assert.Equal("v200-webview2-core-new", File.ReadAllText(Path.Combine(installRoot, "Microsoft.Web.WebView2.Core.dll"), Encoding.UTF8));
+                }
+                else
+                {
+                    Assert.NotEqual(0, p.ExitCode);
+                    var st = UpdateCoordinator.ReadState(installRoot);
+                    Assert.Equal("Failed", st.State);
+                    Assert.Equal("ParentExitTimeout", st.Phase);
+                    Assert.Equal(origExeHash, EngineManager.ComputeSha256(origExe));
+                    Assert.Equal(origReceipt, File.ReadAllText(Path.Combine(installRoot, "desktop-install.json"), Encoding.UTF8));
+                }
+            }
+            finally
+            {
+                try { listener.Stop(); } catch { }
+                try { if (spawnedDuringPreparing != null && !spawnedDuringPreparing.HasExited) spawnedDuringPreparing.Kill(); } catch { }
+                spawnedDuringPreparing?.Dispose();
+            }
+        }
+
+        // Sub-case A: Desktop starts during Preparing and exits in 1.5s -> pre-Replacing gate waits & commits cleanly
+        RunScenario("prep-race-wait-ok", holdMs: 1500, waitTimeoutSec: 15, expectSuccess: true);
+        // Sub-case B: Desktop starts during Preparing and stays alive past timeout -> fails safely BEFORE Replacing
+        RunScenario("prep-race-timeout", holdMs: 20000, waitTimeoutSec: 3, expectSuccess: false);
+
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
+    }
+
+    [Fact]
+    public void MIG_01_IdenticalWebView2DllLockedReadOnly_SkippedSafelyWhenSha256Matches()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        string installRoot = Path.Combine(_workDir, "identical-dll-lock");
+        Directory.CreateDirectory(installRoot);
+        CompileMockExe(Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"), "1.3.0", BuildMockAppCode("1.3.0", true));
+        File.Copy(builtUpdater, Path.Combine(installRoot, "PDFMathTranslate-Updater.exe"), true);
+        const string sharedDllPayload = "identical-webview2-core-binary-content";
+        string destDll = Path.Combine(installRoot, "Microsoft.Web.WebView2.Core.dll");
+        File.WriteAllText(destDll, sharedDllPayload, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(installRoot, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(installRoot, "desktop-install.json"),
+            "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}", new UTF8Encoding(false));
+
+        var (rtLocalDir, rtSpec) = CreateSyntheticRuntimeZips("identical-dll-rt", "https://builds.dotnet.microsoft.com");
+        string stagingDir = Path.Combine(installRoot, "updates", "app", "staging", "v-identical", "extracted");
+        WriteMinimalRequiredRootFiles(stagingDir, "2.0.0", builtLauncher, builtUpdater);
+        File.WriteAllText(Path.Combine(stagingDir, "Microsoft.Web.WebView2.Core.dll"), sharedDllPayload, new UTF8Encoding(false));
+        CompileMockExe(Path.Combine(stagingDir, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+        File.WriteAllText(Path.Combine(stagingDir, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+        PackageManifest.WriteToDirectory(stagingDir, "2.0.0");
+
+        string runnerExe = Path.Combine(_workDir, "runner-identical-dll.exe");
+        File.Copy(builtUpdater, runnerExe, true);
+
+        // Hold an external read-only handle (FileShare.Read) on Microsoft.Web.WebView2.Core.dll during the entire update
+        using (var readLock = new FileStream(destDll, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            string args = "--install-root \"" + installRoot + "\" --staging-dir \"" + stagingDir + "\" --target-version \"2.0.0-migtest.3\" --from-version \"1.3.0\" --parent-pid 0 --handshake-timeout 30 --skip-registry --local-runtime-dir \"" + rtLocalDir + "\"";
+            using var p = Process.Start(new ProcessStartInfo(runnerExe, args) { UseShellExecute = false, CreateNoWindow = true })!;
+            Assert.True(p.WaitForExit(30000));
+            Assert.Equal(0, p.ExitCode);
+        }
+
+        string log = File.ReadAllText(Path.Combine(installRoot, "logs", "app-updates.log"), Encoding.UTF8);
+        Assert.Contains("동일 루트 파일 유지(SHA-256 일치): Microsoft.Web.WebView2.Core.dll", log, StringComparison.Ordinal);
+        Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
+    }
+
+    [Fact]
+    public void MIG_01_V130DisposeNullRefDialog_DismissedCleanlyAndOtherDialogsPreserved()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        // Mock v1.3.0 parent stuck in Desktop.cs:64 catch block MessageBox AFTER DesktopWindow already closed.
+        // Includes a 15-second hard self-exit safety guard so CI can never hang.
+        const string mockMsgBoxSrc = @"
+class MockV130ExitDialog {
+    [STAThread]
+    static int Main(string[] args) {
+        string text = args.Length > 0 ? args[0] : ""Object reference not set to an instance of an object."";
+        var watchdog = new System.Threading.Thread(() => { System.Threading.Thread.Sleep(15000); Environment.Exit(0); }) { IsBackground = true };
+        watchdog.Start();
+        System.Windows.Forms.MessageBox.Show(text, ""PDFMathTranslate Desktop"", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
+        return 0;
+    }
+}";
+
+        string SetupRoot(string folder, out string stagingDir, out string rtLocalDir)
+        {
+            string root = Path.Combine(_workDir, folder);
+            Directory.CreateDirectory(root);
+            CompileMockExe(Path.Combine(root, "PDFMathTranslate-Desktop.exe"), "1.3.0", mockMsgBoxSrc, "/r:System.Windows.Forms.dll");
+            File.Copy(builtUpdater, Path.Combine(root, "PDFMathTranslate-Updater.exe"), true);
+            File.WriteAllText(Path.Combine(root, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(root, "desktop-install.json"),
+                "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}", new UTF8Encoding(false));
+
+            DotNetRuntimeSpec rtSpec;
+            (rtLocalDir, rtSpec) = CreateSyntheticRuntimeZips(folder + "-rt", "https://builds.dotnet.microsoft.com");
+            stagingDir = Path.Combine(root, "updates", "app", "staging", "v-" + folder, "extracted");
+            WriteMinimalRequiredRootFiles(stagingDir, "2.0.0", builtLauncher, builtUpdater);
+            CompileMockExe(Path.Combine(stagingDir, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+            File.WriteAllText(Path.Combine(stagingDir, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+            PackageManifest.WriteToDirectory(stagingDir, "2.0.0");
+            return root;
+        }
+
+        string runnerExe = Path.Combine(_workDir, "runner-v130-nre.exe");
+        File.Copy(builtUpdater, runnerExe, true);
+
+        // Sub-case A: Exact known v1.3.0 Desktop.cs:506 NullReferenceException dialog -> Updater dismisses via IDOK and commits!
+        string rootA = SetupRoot("v130-nre-dismiss", out string stagingA, out string rtA);
+        using (var parentA = Process.Start(new ProcessStartInfo(
+            Path.Combine(rootA, "PDFMathTranslate-Desktop.exe"),
+            "\"Object reference not set to an instance of an object.\"")
+        { UseShellExecute = false, WorkingDirectory = rootA })!)
+        {
+            try
+            {
+                Thread.Sleep(400);
+                var sw = Stopwatch.StartNew();
+                string argsA = "--install-root \"" + rootA + "\" --staging-dir \"" + stagingA + "\" --target-version \"2.0.0-migtest.3\" --from-version \"1.3.0\" --parent-pid " + parentA.Id + " --wait-parent-timeout 12 --skip-registry --local-runtime-dir \"" + rtA + "\"";
+                using var uA = Process.Start(new ProcessStartInfo(runnerExe, argsA) { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(uA.WaitForExit(30000));
+                sw.Stop();
+
+                Assert.Equal(0, uA.ExitCode);
+                Assert.True(parentA.HasExited, "v1.3.0 parent should have exited cleanly after IDOK dismissal");
+                Assert.True(sw.ElapsedMilliseconds < 11000, "Dialog should be dismissed cleanly by Updater well before watchdog");
+                Assert.Equal("Committed", UpdateCoordinator.ReadState(rootA).State);
+                string logA = File.ReadAllText(Path.Combine(rootA, "logs", "app-updates.log"), Encoding.UTF8);
+                Assert.Contains("v1.3.0 종료 중 알려진 Dispose(NullReferenceException) 오류 대화상자 감지", logA, StringComparison.Ordinal);
+            }
+            finally
+            {
+                try { if (!parentA.HasExited) parentA.Kill(); } catch { }
+            }
+        }
+
+        // Sub-case B: Unrelated dialog text -> Updater MUST NOT dismiss it and must fail safely with ParentExitTimeout
+        string rootB = SetupRoot("v130-other-dialog", out string stagingB, out string rtB);
+        using (var parentB = Process.Start(new ProcessStartInfo(
+            Path.Combine(rootB, "PDFMathTranslate-Desktop.exe"),
+            "\"Unrelated user confirmation prompt\"")
+        { UseShellExecute = false, WorkingDirectory = rootB })!)
+        {
+            try
+            {
+                Thread.Sleep(400);
+                string argsB = "--install-root \"" + rootB + "\" --staging-dir \"" + stagingB + "\" --target-version \"2.0.0-migtest.3\" --from-version \"1.3.0\" --parent-pid " + parentB.Id + " --wait-parent-timeout 3 --no-relaunch-on-rollback --skip-registry --local-runtime-dir \"" + rtB + "\"";
+                using var uB = Process.Start(new ProcessStartInfo(runnerExe, argsB) { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(uB.WaitForExit(20000));
+
+                Assert.NotEqual(0, uB.ExitCode);
+                var stB = UpdateCoordinator.ReadState(rootB);
+                Assert.Equal("Failed", stB.State);
+                Assert.Equal("ParentExitTimeout", stB.Phase);
+                string logB = File.ReadAllText(Path.Combine(rootB, "logs", "app-updates.log"), Encoding.UTF8);
+                Assert.DoesNotContain("알려진 Dispose(NullReferenceException) 오류 대화상자 감지", logB, StringComparison.Ordinal);
+            }
+            finally
+            {
+                try { if (!parentB.HasExited) parentB.Kill(); } catch { }
+            }
+        }
+
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
     }
 }

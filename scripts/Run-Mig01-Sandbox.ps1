@@ -116,6 +116,10 @@ if ($env:USERNAME -ne 'WDAGUtilityAccount') {
 }
 
 [void][IO.Directory]::CreateDirectory($OutDir)
+$diagDirInit = Join-Path $OutDir 'diag'
+if (Test-Path -LiteralPath $diagDirInit) {
+    Remove-Item -LiteralPath $diagDirInit -Recurse -Force -ErrorAction SilentlyContinue
+}
 $logFile = Join-Path $OutDir 'mig01-sandbox-log.txt'
 $reportFile = Join-Path $OutDir 'mig01-sandbox-report.md'
 Start-Transcript -Path $logFile -Force | Out-Null
@@ -157,6 +161,28 @@ try {
 
     if (-not [IO.File]::Exists((Join-Path $EngineSourcePath 'pdf2zh.exe'))) {
         throw "실제 번역 엔진(pdf2zh.exe)이 마운트되지 않았습니다: $EngineSourcePath (Prepare-Mig01-Sandbox.ps1로 .wsb를 다시 생성해 주세요.)"
+    }
+
+    # Ensure VC++ 2015-2022 x64 Redistributable inside clean Sandbox so real pdf2zh.exe (pymupdf._extra) boots cleanly
+    $vcKey = 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'
+    $vcInstalled = $false
+    if (Test-Path -LiteralPath $vcKey) {
+        try { $vcInstalled = ([int](Get-ItemProperty -LiteralPath $vcKey -Name 'Installed' -ErrorAction Stop).Installed -eq 1) } catch {}
+    }
+    if (-not $vcInstalled) {
+        $vcInstaller = Get-ChildItem -LiteralPath $EngineSourcePath -Filter '*vc_redist17.x64.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $vcInstaller) {
+            $vcInstaller = Get-ChildItem -LiteralPath $EngineSourcePath -Filter '*vc_redist*.x64.exe' -File -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1
+        }
+        if ($vcInstaller) {
+            Write-Host "0) Sandbox VC++ 2015-2022 x64 런타임 설치 중: $($vcInstaller.Name)"
+            $pVc = Start-Process -FilePath $vcInstaller.FullName -ArgumentList @('/install', '/quiet', '/norestart') -Wait -PassThru
+            if ($pVc.ExitCode -in @(0, 3010, 1638)) {
+                Write-Host "   VC++ x64 런타임 설치 완료 (exitCode=$($pVc.ExitCode))" -ForegroundColor Green
+            } else {
+                Write-Warning "VC++ x64 런타임 설치 종료 코드가 비정상입니다 (exitCode=$($pVc.ExitCode)); 계속 진행합니다."
+            }
+        }
     }
 
     # Seed isolated config.v3.toml inside Sandbox to verify zero modification
@@ -220,6 +246,7 @@ try {
     Write-Host '  1) 상단 메뉴 [도움말] -> [데스크톱 앱 업데이트 확인]을 클릭하세요.'
     Write-Host "  2) 테스트 저장소($TestRepo)의 최신 릴리스(v2.0.0-migtest.*)가 표시되면 [지금 업데이트]를 클릭하세요."
     Write-Host '  3) .NET 10 런타임 다운로드·검증 후 새 v2 WPF 창이 자동으로 열릴 때까지 기다려 주세요.'
+    Write-Host '     (업데이트 중 앱 창이 잠시 닫혀 있어도 백그라운드에서 진행 중이니 바로가기를 다시 열지 마세요.)'
     Write-Host "  (스크립트가 desktop-install.json format=3 및 Committed 완료를 최대 $UpgradeTimeoutSec 초 동안 자동 대기합니다.)"
     Write-Host '======================================================================' -ForegroundColor Green
 

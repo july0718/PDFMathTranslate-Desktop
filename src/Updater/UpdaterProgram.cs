@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
@@ -243,7 +245,7 @@ internal static class UpdaterProgram
             // 1. Wait for parent Desktop / v2 App processes under installRoot to exit cleanly
             try
             {
-                WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid);
+                WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid, fromVersion, "초기 종료 대기");
             }
             catch (TimeoutException)
             {
@@ -299,6 +301,18 @@ internal static class UpdaterProgram
                 MigrationTransaction.MarkProtectedMigrationBackup(backupDir, fromVersion, targetVersion);
             LogDiag(installRoot, selfPid, "기존 앱 백업 완료: " + backupDir);
 
+            // 3b. Re-verify no Desktop/App process started under installRoot during Preparing (e.g. runtime download)
+            //     BEFORE setting replacementStarted=true or modifying any root files.
+            try
+            {
+                WaitForDesktopExit(installRoot, 0, waitParentTimeoutSec * 1000, selfPid, fromVersion, "파일 교체 직전");
+            }
+            catch (TimeoutException)
+            {
+                parentExitTimedOut = true;
+                throw;
+            }
+
             // 4. Persist Replacing transaction state BEFORE touching any installed root files
             UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
             {
@@ -326,13 +340,27 @@ internal static class UpdaterProgram
                 string src = Path.Combine(stagingDir, name);
                 if (File.Exists(src))
                 {
-                    UpdateCoordinator.CopyFileWithRetry(src, Path.Combine(installRoot, name));
+                    string dst = Path.Combine(installRoot, name);
+                    if (FilesHaveIdenticalContent(src, dst))
+                    {
+                        LogDiag(installRoot, selfPid, "동일 루트 파일 유지(SHA-256 일치): " + name);
+                        continue;
+                    }
+                    CopyRootFileWithDiagnostics(installRoot, selfPid, src, dst);
                 }
             }
             string desktopSrc = Path.Combine(stagingDir, "PDFMathTranslate-Desktop.exe");
             if (File.Exists(desktopSrc))
             {
-                UpdateCoordinator.CopyFileWithRetry(desktopSrc, Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"));
+                string desktopDst = Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe");
+                if (FilesHaveIdenticalContent(desktopSrc, desktopDst))
+                {
+                    LogDiag(installRoot, selfPid, "동일 루트 파일 유지(SHA-256 일치): PDFMathTranslate-Desktop.exe");
+                }
+                else
+                {
+                    CopyRootFileWithDiagnostics(installRoot, selfPid, desktopSrc, desktopDst);
+                }
             }
 
             // 7. Update desktop-install.json preserving engine metadata (format 3 for v2, format 2 for v1)
@@ -507,7 +535,7 @@ internal static class UpdaterProgram
                 throw new InvalidOperationException("활성 번역 작업이 진행 중이어서 롤백할 수 없습니다: " + busyReason);
 
             LogDiag(installRoot, selfPid, "수동 롤백 시작: v" + fromVersion + " -> v" + targetVersion);
-            WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid);
+            WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid, fromVersion, "수동 롤백 직전");
             RestoreAppBackup(installRoot, backupDir);
 
             string handshakeFile = Path.Combine(installRoot, @"updates\app\handshake-rb-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
@@ -547,10 +575,13 @@ internal static class UpdaterProgram
         }
     }
 
-    private static void WaitForDesktopExit(string installRoot, int parentPid, int timeoutMs, int selfPid)
+    private static void WaitForDesktopExit(string installRoot, int parentPid, int timeoutMs, int selfPid, string fromVersion, string stageLabel)
     {
         var sw = Stopwatch.StartNew();
         long nextHeartbeatMs = 10000;
+        bool isV1xUpgrade = !string.IsNullOrEmpty(fromVersion) && UpdateCoordinator.CompareSemver(fromVersion, "2.0.0") < 0;
+        var dismissedDialogs = new HashSet<IntPtr>();
+        var closeSentDialogs = new HashSet<IntPtr>();
 
         if (parentPid > 0)
         {
@@ -560,14 +591,18 @@ internal static class UpdaterProgram
                 {
                     if (!p.HasExited)
                     {
-                        LogDiag(installRoot, selfPid, "부모 데스크톱 앱 종료 대기 중: PID=" + parentPid + " (최대 " + (timeoutMs / 1000) + "초)");
+                        LogDiag(installRoot, selfPid, "부모 데스크톱 앱 종료 대기 중(" + stageLabel + "): PID=" + parentPid + " (최대 " + (timeoutMs / 1000) + "초)");
                         while (!p.WaitForExit(500))
                         {
+                            if (isV1xUpgrade && sw.ElapsedMilliseconds >= 1500 && IsProcessUnderInstallRoot(p, installRoot))
+                            {
+                                TryDismissKnownV130DisposeErrorDialog(installRoot, selfPid, parentPid, dismissedDialogs, closeSentDialogs);
+                            }
                             if (sw.ElapsedMilliseconds >= timeoutMs)
                                 throw new TimeoutException("기존 데스크톱 앱(PID " + parentPid + ")이 제한 시간(" + (timeoutMs / 1000) + "초) 내에 종료되지 않았습니다.");
                             if (sw.ElapsedMilliseconds >= nextHeartbeatMs)
                             {
-                                LogDiag(installRoot, selfPid, "부모 앱(PID=" + parentPid + ") 종료 대기 계속 중... (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
+                                LogDiag(installRoot, selfPid, "부모 앱(PID=" + parentPid + ") 종료 대기 계속 중(" + stageLabel + ")... (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
                                 nextHeartbeatMs += 10000;
                             }
                         }
@@ -577,25 +612,55 @@ internal static class UpdaterProgram
             catch (ArgumentException) { /* Already exited */ }
         }
 
+        bool loggedActiveProcs = false;
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            if (!IsAnyInstalledDesktopRunning(installRoot))
+            string activeProcs = DescribeInstalledDesktopProcesses(installRoot);
+            if (string.IsNullOrEmpty(activeProcs))
             {
                 Thread.Sleep(250);
                 return;
             }
+            if (!loggedActiveProcs)
+            {
+                LogDiag(installRoot, selfPid, "설치 경로의 데스크톱 앱 프로세스 감지(" + stageLabel + "): " + activeProcs + " (최대 " + (timeoutMs / 1000) + "초 대기)");
+                loggedActiveProcs = true;
+            }
+            if (isV1xUpgrade && sw.ElapsedMilliseconds >= 1500)
+            {
+                foreach (int runningPid in GetInstalledDesktopPids(installRoot))
+                {
+                    TryDismissKnownV130DisposeErrorDialog(installRoot, selfPid, runningPid, dismissedDialogs, closeSentDialogs);
+                }
+            }
             if (sw.ElapsedMilliseconds >= nextHeartbeatMs)
             {
-                LogDiag(installRoot, selfPid, "설치 경로의 데스크톱 앱 프로세스 종료 대기 계속 중... (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
+                LogDiag(installRoot, selfPid, "설치 경로의 데스크톱 앱 프로세스 종료 대기 계속 중(" + stageLabel + "): " + activeProcs + " (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
                 nextHeartbeatMs += 10000;
             }
             Thread.Sleep(200);
         }
-        throw new TimeoutException("설치 경로의 데스크톱 앱 프로세스가 제한 시간(" + (timeoutMs / 1000) + "초) 내에 종료되지 않았습니다.");
+        string remaining = DescribeInstalledDesktopProcesses(installRoot);
+        throw new TimeoutException("설치 경로의 데스크톱 앱 프로세스(" + (string.IsNullOrEmpty(remaining) ? "unknown" : remaining) + ")가 제한 시간(" + (timeoutMs / 1000) + "초) 내에 종료되지 않았습니다.");
     }
 
-    private static bool IsAnyInstalledDesktopRunning(string installRoot)
+    private static bool IsProcessUnderInstallRoot(Process p, string installRoot)
     {
+        try
+        {
+            string rootPrefix = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
+            return !p.HasExited && p.MainModule != null &&
+                p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static List<int> GetInstalledDesktopPids(string installRoot)
+    {
+        var pids = new List<int>();
         string rootPrefix = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
         foreach (string procName in new[] { "PDFMathTranslate-Desktop", "PDFMathTranslate.App" })
         {
@@ -607,13 +672,208 @@ internal static class UpdaterProgram
                     {
                         if (!p.HasExited && p.MainModule != null &&
                             p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                            return true;
+                        {
+                            pids.Add(p.Id);
+                        }
                     }
                     catch { }
                 }
             }
         }
-        return false;
+        return pids;
+    }
+
+    private static string DescribeInstalledDesktopProcesses(string installRoot)
+    {
+        var list = new List<string>();
+        string rootPrefix = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
+        foreach (string procName in new[] { "PDFMathTranslate-Desktop", "PDFMathTranslate.App" })
+        {
+            foreach (var p in Process.GetProcessesByName(procName))
+            {
+                using (p)
+                {
+                    try
+                    {
+                        if (!p.HasExited && p.MainModule != null &&
+                            p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            list.Add(procName + "(PID=" + p.Id + ")");
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        return string.Join(", ", list.ToArray());
+    }
+
+    private static bool IsAnyInstalledDesktopRunning(string installRoot)
+    {
+        return GetInstalledDesktopPids(installRoot).Count > 0;
+    }
+
+    private static void CopyRootFileWithDiagnostics(string installRoot, int selfPid, string src, string dst)
+    {
+        try
+        {
+            UpdateCoordinator.CopyFileWithRetry(src, dst);
+        }
+        catch (Exception)
+        {
+            string active = DescribeInstalledDesktopProcesses(installRoot);
+            if (!string.IsNullOrEmpty(active))
+            {
+                LogDiag(installRoot, selfPid, "루트 파일 교체 실패 시점 활성 설치 앱 프로세스(" + Path.GetFileName(dst) + "): " + active);
+            }
+            throw;
+        }
+    }
+
+    private static bool FilesHaveIdenticalContent(string src, string dst)
+    {
+        try
+        {
+            if (!File.Exists(src) || !File.Exists(dst)) return false;
+            var fiSrc = new FileInfo(src);
+            var fiDst = new FileInfo(dst);
+            if (fiSrc.Length != fiDst.Length) return false;
+            string hSrc = ComputeFileSha256Shared(src);
+            string hDst = ComputeFileSha256Shared(dst);
+            return !string.IsNullOrEmpty(hSrc) && string.Equals(hSrc, hDst, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ComputeFileSha256Shared(string path)
+    {
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(fs);
+            var sb = new StringBuilder(64);
+            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private const uint WM_CLOSE = 0x0010;
+    private const uint WM_COMMAND = 0x0111;
+    private const int IDOK = 1;
+
+    internal static bool IsKnownV130DisposeNullRefText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        return text.IndexOf("Object reference not set", StringComparison.OrdinalIgnoreCase) >= 0
+            || text.IndexOf("개체 참조", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>
+    /// Detects and cleanly dismisses the known v1.3.0 exit bug (Desktop.cs:506 double-Dispose of
+    /// tray.ContextMenuStrip throwing NullReferenceException into DesktopApp.Main's MessageBox at line 64)
+    /// ONLY when the v1.3.0 DesktopWindow itself is already destroyed (zero WindowsForms10.Window.* HWNDs)
+    /// and the process is exclusively blocked on that specific #32770 error MessageBox.
+    /// </summary>
+    private static void TryDismissKnownV130DisposeErrorDialog(
+        string installRoot,
+        int selfPid,
+        int targetPid,
+        HashSet<IntPtr> dismissedDialogs,
+        HashSet<IntPtr> closeSentDialogs)
+    {
+        try
+        {
+            bool hasWinFormsWindow = false;
+            var candidateDialogs = new List<IntPtr>();
+
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != (uint)targetPid) return true;
+
+                var clsSb = new StringBuilder(256);
+                GetClassName(hWnd, clsSb, clsSb.Capacity);
+                string cls = clsSb.ToString();
+
+                if (cls.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasWinFormsWindow = true;
+                    return true;
+                }
+
+                if (string.Equals(cls, "#32770", StringComparison.Ordinal) && IsWindowVisible(hWnd))
+                {
+                    var titleSb = new StringBuilder(256);
+                    GetWindowText(hWnd, titleSb, titleSb.Capacity);
+                    if (string.Equals(titleSb.ToString().Trim(), "PDFMathTranslate Desktop", StringComparison.Ordinal))
+                    {
+                        candidateDialogs.Add(hWnd);
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (hasWinFormsWindow || candidateDialogs.Count == 0) return;
+
+            foreach (IntPtr dlg in candidateDialogs)
+            {
+                bool matchesKnownNullRef = false;
+                EnumChildWindows(dlg, delegate(IntPtr chWnd, IntPtr lParam)
+                {
+                    var childTextSb = new StringBuilder(1024);
+                    GetWindowText(chWnd, childTextSb, childTextSb.Capacity);
+                    if (IsKnownV130DisposeNullRefText(childTextSb.ToString()))
+                    {
+                        matchesKnownNullRef = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+
+                if (!matchesKnownNullRef) continue;
+
+                if (!dismissedDialogs.Contains(dlg))
+                {
+                    dismissedDialogs.Add(dlg);
+                    LogDiag(installRoot, selfPid,
+                        "v1.3.0 종료 중 알려진 Dispose(NullReferenceException) 오류 대화상자 감지(PID=" + targetPid + ", hwnd=0x" + dlg.ToInt64().ToString("X") + "); 정상 종료를 위해 확인(IDOK)을 전송합니다.");
+                    PostMessage(dlg, WM_COMMAND, (IntPtr)IDOK, IntPtr.Zero);
+                }
+                else if (!closeSentDialogs.Contains(dlg))
+                {
+                    closeSentDialogs.Add(dlg);
+                    PostMessage(dlg, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                }
+            }
+        }
+        catch { }
     }
 
     private static void KillInstalledAppProcesses(string installRoot)
@@ -645,7 +905,7 @@ internal static class UpdaterProgram
         try
         {
             LogDiag(installRoot, selfPid, "독립 복구(--recover) 시작");
-            WaitForDesktopExit(installRoot, parentPid, 15000, selfPid);
+            WaitForDesktopExit(installRoot, parentPid, 15000, selfPid, "", "독립 복구 직전");
             var state = UpdateCoordinator.ReadState(installRoot);
             string backupDir = (state != null && !string.IsNullOrEmpty(state.BackupDir) && Directory.Exists(state.BackupDir))
                 ? state.BackupDir
