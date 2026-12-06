@@ -11,10 +11,12 @@ using System.Web.Script.Serialization;
 
 public sealed class UpdateTransactionState
 {
-    public string State { get; set; } // Idle, Staged, Replacing, Verifying, Committed, RolledBack, Failed
+    public string State { get; set; } // Idle, Staged, Preparing, Replacing, Verifying, Committed, RolledBack, Failed
+    public string Phase { get; set; }
     public string FromVersion { get; set; }
     public string ToVersion { get; set; }
     public string BackupDir { get; set; }
+    public string MigrationBackup { get; set; }
     public string StagingDir { get; set; }
     public string HandshakeFile { get; set; }
     public string ErrorMessage { get; set; }
@@ -78,6 +80,7 @@ public static class UpdateCoordinator
         "PDFMathTranslate-Desktop.exe",
         "PDFMathTranslate-Updater.exe",
         "engine-manifest.json",
+        "app-files.json",
         "Microsoft.Web.WebView2.Core.dll",
         "Microsoft.Web.WebView2.WinForms.dll",
         "WebView2Loader.dll",
@@ -148,9 +151,11 @@ public static class UpdateCoordinator
             return new UpdateTransactionState
             {
                 State = GetStr(dict, "state"),
+                Phase = GetStr(dict, "phase"),
                 FromVersion = GetStr(dict, "fromVersion"),
                 ToVersion = GetStr(dict, "toVersion"),
                 BackupDir = GetStr(dict, "backupDir"),
+                MigrationBackup = GetStr(dict, "migrationBackup"),
                 StagingDir = GetStr(dict, "stagingDir"),
                 HandshakeFile = GetStr(dict, "handshakeFile"),
                 ErrorMessage = GetStr(dict, "errorMessage"),
@@ -167,9 +172,11 @@ public static class UpdateCoordinator
         var payload = new Dictionary<string, object>
         {
             { "state", state.State ?? "Idle" },
+            { "phase", state.Phase ?? "" },
             { "fromVersion", state.FromVersion ?? "" },
             { "toVersion", state.ToVersion ?? "" },
             { "backupDir", state.BackupDir ?? "" },
+            { "migrationBackup", state.MigrationBackup ?? "" },
             { "stagingDir", state.StagingDir ?? "" },
             { "handshakeFile", state.HandshakeFile ?? "" },
             { "errorMessage", state.ErrorMessage ?? "" },
@@ -238,8 +245,10 @@ public static class UpdateCoordinator
         {
             try
             {
-                if (File.Exists(destination)) File.Delete(destination);
-                File.Move(tempSource, destination);
+                if (File.Exists(destination))
+                    File.Replace(tempSource, destination, null);
+                else
+                    File.Move(tempSource, destination);
                 return;
             }
             catch (IOException)
@@ -272,6 +281,46 @@ public static class UpdateCoordinator
 
         string tmp = receiptPath + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         File.WriteAllText(tmp, JsonCompat.Serialize(dict), Encoding.UTF8);
+        ReplaceFileWithRetry(tmp, receiptPath);
+    }
+
+    public static void UpdateReceiptAppVersionV2(
+        string installRoot,
+        string newAppVersion,
+        string previousAppVersion,
+        string activeAppDir,
+        string previousAppDir,
+        string runtimeVersion)
+    {
+        string receiptPath = Path.Combine(Path.GetFullPath(installRoot), "desktop-install.json");
+        Dictionary<string, object> dict = null;
+        if (File.Exists(receiptPath))
+            dict = JsonCompat.DeserializeDictionary(File.ReadAllText(receiptPath, Encoding.UTF8));
+        if (dict == null) dict = new Dictionary<string, object>();
+
+        string prevAppDirResolved = previousAppDir;
+        if (string.IsNullOrEmpty(prevAppDirResolved))
+        {
+            string existingActiveDir = GetStr(dict, "activeAppDir");
+            if (!string.IsNullOrEmpty(existingActiveDir) &&
+                !string.Equals(existingActiveDir, activeAppDir, StringComparison.OrdinalIgnoreCase))
+            {
+                prevAppDirResolved = existingActiveDir;
+            }
+        }
+
+        dict["product"] = "PDFMathTranslate-Desktop";
+        dict["format"] = 3;
+        dict["appVersion"] = NormalizeVersion(newAppVersion);
+        if (!string.IsNullOrEmpty(previousAppVersion))
+            dict["previousAppVersion"] = NormalizeVersion(previousAppVersion);
+        dict["activeAppDir"] = (activeAppDir ?? ("app/" + NormalizeVersion(newAppVersion))).Replace('\\', '/');
+        dict["previousAppDir"] = (prevAppDirResolved ?? "").Replace('\\', '/');
+        dict["runtimeVersion"] = runtimeVersion ?? "";
+        dict["updatedAt"] = DateTime.UtcNow.ToString("O");
+
+        string tmp = receiptPath + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        File.WriteAllText(tmp, JsonCompat.Serialize(dict), new UTF8Encoding(false));
         ReplaceFileWithRetry(tmp, receiptPath);
     }
 

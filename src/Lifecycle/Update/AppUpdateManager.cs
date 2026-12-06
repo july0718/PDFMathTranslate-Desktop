@@ -423,6 +423,11 @@ public sealed class AppUpdateManager
 
     public Process LaunchUpdaterForRollback(string backupDir, string backupVersion, int parentPid)
     {
+        return LaunchUpdaterForRollback(backupDir, backupVersion, parentPid, null);
+    }
+
+    public Process LaunchUpdaterForRollback(string backupDir, string backupVersion, int parentPid, string extraArgs)
+    {
         if (string.IsNullOrEmpty(backupDir) || !Directory.Exists(backupDir))
             throw new InvalidOperationException("복구할 이전 버전 백업 폴더를 찾을 수 없습니다.");
         string updaterSource = Path.Combine(rootDir, "PDFMathTranslate-Updater.exe");
@@ -442,6 +447,8 @@ public sealed class AppUpdateManager
             UpdateCoordinator.NormalizeVersion(backupVersion),
             installedVersion,
             parentPid);
+        if (!string.IsNullOrWhiteSpace(extraArgs))
+            args += " " + extraArgs;
 
         UpdateCoordinator.LogAppUpdate(rootDir, "이전 버전 수동 복구 실행기 시작: " + backupVersion);
         return Process.Start(new ProcessStartInfo(runnerCopy, args)
@@ -573,6 +580,14 @@ public sealed class AppUpdateManager
         var fvi = FileVersionInfo.GetVersionInfo(Path.Combine(extractDir, "PDFMathTranslate-Desktop.exe"));
         if (!string.IsNullOrEmpty(fvi.FileVersion) && UpdateCoordinator.CompareSemver(fvi.FileVersion, expectedVersion) != 0)
             throw new InvalidOperationException("신규 EXE 버전(" + fvi.FileVersion + ")이 목표 버전(" + expectedVersion + ")과 일치하지 않습니다.");
+
+        string appFilesPath = Path.Combine(extractDir, PackageManifest.ManifestFileName);
+        if (File.Exists(appFilesPath))
+        {
+            string pkgErr;
+            if (!PackageManifest.VerifyDirectory(extractDir, out pkgErr))
+                throw new InvalidOperationException("v2 패키지 무결성 검증 실패: " + pkgErr);
+        }
     }
 
     public static string ParseSha256(string input)

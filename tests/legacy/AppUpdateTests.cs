@@ -342,7 +342,7 @@ class MockDesktop {
             string prevVer;
             string prevDir = mgr121.GetPreviousBackupDir(out prevVer);
             Assert(prevDir != null && File.Exists(Path.Combine(prevDir, "PDFMathTranslate-Desktop.exe")), "previous app backup exists");
-            var rbProc = mgr121.LaunchUpdaterForRollback(prevDir, prevVer, 0);
+            var rbProc = mgr121.LaunchUpdaterForRollback(prevDir, prevVer, 0, "--skip-registry");
             Assert(rbProc.WaitForExit(30000) && rbProc.ExitCode == 0, "manual rollback via Updater.exe succeeded");
 
             // 13. Interrupted crash recovery (simulated mid-replacement crash)
