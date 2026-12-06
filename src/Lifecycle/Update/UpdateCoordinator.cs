@@ -131,13 +131,20 @@ public static class UpdateCoordinator
 
     public static void LogAppUpdate(string installRoot, string message)
     {
+        TryLogAppUpdate(installRoot, message);
+    }
+
+    public static bool TryLogAppUpdate(string installRoot, string message)
+    {
         try
         {
+            if (string.IsNullOrWhiteSpace(installRoot)) return false;
             string logPath = GetAppUpdateLogPath(installRoot);
             Directory.CreateDirectory(Path.GetDirectoryName(logPath));
             File.AppendAllText(logPath, DateTime.Now.ToString("O") + " " + message + Environment.NewLine, Encoding.UTF8);
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     public static UpdateTransactionState ReadState(string installRoot)

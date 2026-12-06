@@ -81,7 +81,7 @@ public sealed class AppUpdateManager
 
     public AppUpdateManager(string rootDir, string installedVersion, string desktopRepo, string apiBaseUrl, bool allowLocalHttp)
     {
-        this.rootDir = Path.GetFullPath(rootDir);
+        this.rootDir = Path.GetFullPath(rootDir).TrimEnd('\\', '/');
         this.installedVersion = UpdateCoordinator.NormalizeVersion(installedVersion);
         this.desktopRepo = string.IsNullOrWhiteSpace(desktopRepo) ? EngineManager.DefaultDesktopRepo : desktopRepo;
         this.apiBaseUrl = (apiBaseUrl ?? "https://api.github.com").TrimEnd('/');

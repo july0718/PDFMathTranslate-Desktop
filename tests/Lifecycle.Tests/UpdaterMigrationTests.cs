@@ -536,4 +536,157 @@ class Launcher201 {
         Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
         Assert.Equal(prodBefore, SnapshotProdUninstallKey());
     }
+
+    [Fact]
+    public void MIG_01_V130TrailingBackslashArgs_ParsedAndCommittedCleanly()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string testRegKey = @"Software\PDFMathTranslate-Desktop-MigSlash-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        _createdTestRegKeys.Add(testRegKey);
+
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        string installRoot = Path.Combine(_workDir, "mig01-slash");
+        Directory.CreateDirectory(installRoot);
+        CompileMockExe(Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe"), "1.3.0", BuildMockAppCode("1.3.0", true));
+        File.Copy(builtUpdater, Path.Combine(installRoot, "PDFMathTranslate-Updater.exe"), true);
+        File.WriteAllText(Path.Combine(installRoot, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(installRoot, "desktop-install.json"),
+            "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}", new UTF8Encoding(false));
+
+        var (rtLocalDir, rtSpec) = CreateSyntheticRuntimeZips("mig01-slash-rt", "https://builds.dotnet.microsoft.com");
+        string stagingDir = Path.Combine(installRoot, "updates", "app", "staging", "v-slash", "extracted");
+        WriteMinimalRequiredRootFiles(stagingDir, "2.0.0", builtLauncher, builtUpdater);
+        CompileMockExe(Path.Combine(stagingDir, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+        File.WriteAllText(Path.Combine(stagingDir, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+        PackageManifest.WriteToDirectory(stagingDir, "2.0.0");
+
+        // Reproduce v1.3.0's EXACT trailing-backslash quoting bug: --install-root "<root>\"
+        string runnerExe = Path.Combine(_workDir, "runner-mig01-slash.exe");
+        File.Copy(builtUpdater, runnerExe, true);
+        string rootWithTrailingSlash = installRoot.TrimEnd('\\') + "\\";
+        string args = "--install-root \"" + rootWithTrailingSlash + "\" --staging-dir \"" + stagingDir + "\" --target-version \"2.0.0-migtest.1\" --from-version \"1.3.0\" --parent-pid 0 --handshake-timeout 30 --reg-subkey \"" + testRegKey + "\" --local-runtime-dir \"" + rtLocalDir + "\"";
+        using var p = Process.Start(new ProcessStartInfo(runnerExe, args) { UseShellExecute = false, CreateNoWindow = true })!;
+        Assert.True(p.WaitForExit(30000));
+        Assert.Equal(0, p.ExitCode);
+
+        string appUpdateLog = File.ReadAllText(Path.Combine(installRoot, "logs", "app-updates.log"), Encoding.UTF8);
+        Assert.Contains("Updater 진입:", appUpdateLog, StringComparison.Ordinal);
+        Assert.Contains("recoveredTrailingSlash=True", appUpdateLog, StringComparison.Ordinal);
+        Assert.Equal("Committed", UpdateCoordinator.ReadState(installRoot).State);
+        Assert.Equal("2.0.0-migtest.1", InstallRegistry.ReadDisplayVersion(testRegKey));
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
+    }
+
+    [Fact]
+    public void MIG_01_LiveParentProcess_WaitsThenFailsSafelyOrSucceedsOnExit()
+    {
+        string prodBefore = SnapshotProdUninstallKey();
+        string builtLauncher = FindBuiltBinary(Path.Combine("src", "Launcher", "bin", "Release", "net48", "PDFMathTranslate-Desktop.exe"));
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+
+        // Compile a tiny sleeper helper simulating a live v1.3.0 process (e.g., stuck on modal NRE dialog)
+        string sleeperExe = Path.Combine(_workDir, "MockLiveParent.exe");
+        CompileMockExe(sleeperExe, "1.3.0", @"
+class LiveParent {
+    static int Main(string[] args) {
+        int ms = args.Length > 0 ? int.Parse(args[0]) : 15000;
+        System.Threading.Thread.Sleep(ms);
+        return 0;
+    }
+}");
+
+        // --- Sub-case A: parent stays alive past --wait-parent-timeout 3 -> fails safely with explicit logs & untouched root ---
+        string installRootA = Path.Combine(_workDir, "live-parent-timeout");
+        Directory.CreateDirectory(installRootA);
+        string origExeA = Path.Combine(installRootA, "PDFMathTranslate-Desktop.exe");
+        CompileMockExe(origExeA, "1.3.0", BuildMockAppCode("1.3.0", true));
+        string origHashA = EngineManager.ComputeSha256(origExeA);
+        File.Copy(builtUpdater, Path.Combine(installRootA, "PDFMathTranslate-Updater.exe"), true);
+        File.WriteAllText(Path.Combine(installRootA, "engine-manifest.json"), "{\"desktopAppVersion\":\"1.3.0\"}", new UTF8Encoding(false));
+        string origReceiptA = "{\"product\":\"PDFMathTranslate-Desktop\",\"format\":2,\"appVersion\":\"1.3.0\",\"activeTag\":\"v2.10.2\"}";
+        File.WriteAllText(Path.Combine(installRootA, "desktop-install.json"), origReceiptA, new UTF8Encoding(false));
+
+        var (rtLocalDir, rtSpec) = CreateSyntheticRuntimeZips("live-parent-rt", "https://builds.dotnet.microsoft.com");
+        string stagingA = Path.Combine(installRootA, "updates", "app", "staging", "v-liveA", "extracted");
+        WriteMinimalRequiredRootFiles(stagingA, "2.0.0", builtLauncher, builtUpdater);
+        CompileMockExe(Path.Combine(stagingA, "app", "2.0.0", "PDFMathTranslate.App.exe"), "2.0.0", BuildMockAppCode("2.0.0", true));
+        File.WriteAllText(Path.Combine(stagingA, "engine-manifest.json"), BuildManifestJson("2.0.0", rtSpec), new UTF8Encoding(false));
+        PackageManifest.WriteToDirectory(stagingA, "2.0.0");
+
+        string runnerExe = Path.Combine(_workDir, "runner-liveparent.exe");
+        File.Copy(builtUpdater, runnerExe, true);
+
+        using (var liveParent = Process.Start(new ProcessStartInfo(sleeperExe, "20000") { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                string argsA = "--install-root \"" + installRootA + "\" --staging-dir \"" + stagingA + "\" --target-version \"2.0.0-migtest.1\" --from-version \"1.3.0\" --parent-pid " + liveParent.Id + " --wait-parent-timeout 3 --no-relaunch-on-rollback --skip-registry --local-runtime-dir \"" + rtLocalDir + "\"";
+                using var pA = Process.Start(new ProcessStartInfo(runnerExe, argsA) { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(pA.WaitForExit(20000));
+                sw.Stop();
+
+                Assert.NotEqual(0, pA.ExitCode);
+                Assert.True(sw.ElapsedMilliseconds >= 2500, "Updater must wait for parent timeout rather than vanishing immediately");
+                Assert.Equal(origHashA, EngineManager.ComputeSha256(origExeA));
+                Assert.Equal(origReceiptA, File.ReadAllText(Path.Combine(installRootA, "desktop-install.json"), Encoding.UTF8));
+
+                var stateA = UpdateCoordinator.ReadState(installRootA);
+                Assert.Equal("Failed", stateA.State);
+                Assert.Equal("ParentExitTimeout", stateA.Phase);
+
+                string logA = File.ReadAllText(Path.Combine(installRootA, "logs", "app-updates.log"), Encoding.UTF8);
+                Assert.Contains("Updater 진입:", logA, StringComparison.Ordinal);
+                Assert.Contains("parentPid=" + liveParent.Id, logA, StringComparison.Ordinal);
+                Assert.Contains("Updater 오류:", logA, StringComparison.Ordinal);
+            }
+            finally
+            {
+                try { if (!liveParent.HasExited) liveParent.Kill(); } catch { }
+            }
+        }
+
+        // --- Sub-case B: parent stays alive briefly (1.5s) then exits -> Updater waits and commits cleanly ---
+        using (var shortParent = Process.Start(new ProcessStartInfo(sleeperExe, "1500") { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            string argsB = "--install-root \"" + installRootA + "\" --staging-dir \"" + stagingA + "\" --target-version \"2.0.0-migtest.1\" --from-version \"1.3.0\" --parent-pid " + shortParent.Id + " --wait-parent-timeout 15 --skip-registry --local-runtime-dir \"" + rtLocalDir + "\"";
+            using var pB = Process.Start(new ProcessStartInfo(runnerExe, argsB) { UseShellExecute = false, CreateNoWindow = true })!;
+            Assert.True(pB.WaitForExit(30000));
+            Assert.Equal(0, pB.ExitCode);
+            Assert.Equal("Committed", UpdateCoordinator.ReadState(installRootA).State);
+        }
+
+        Assert.Equal(prodBefore, SnapshotProdUninstallKey());
+    }
+
+    [Fact]
+    public void Updater_InvalidInstallRoot_WritesDiagnosticFallbackLogInTemp()
+    {
+        string builtUpdater = FindBuiltBinary(Path.Combine("src", "Updater", "bin", "Release", "net48", "PDFMathTranslate-Updater.exe"));
+        string fakeRoot = Path.Combine(_workDir, "nonexistent-install-root");
+
+        using var p = Process.Start(new ProcessStartInfo(builtUpdater, "--install-root \"" + fakeRoot + "\" --parent-pid 0")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        })!;
+        int pid = p.Id;
+        Assert.True(p.WaitForExit(15000));
+        Assert.Equal(2, p.ExitCode);
+
+        string fallbackLog = Path.Combine(Path.GetTempPath(), "pmt-updater-" + pid + ".log");
+        try
+        {
+            Assert.True(File.Exists(fallbackLog), "Expected fallback temp log: " + fallbackLog);
+            string text = File.ReadAllText(fallbackLog, Encoding.UTF8);
+            Assert.Contains("Updater 진입:", text, StringComparison.Ordinal);
+            Assert.Contains("설치 경로 검증 실패", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { if (File.Exists(fallbackLog)) File.Delete(fallbackLog); } catch { }
+        }
+    }
 }

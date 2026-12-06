@@ -15,7 +15,9 @@
 | Commit 3 | `1633ac6` | 레거시 v1.3.0 WinForms WebView2 셸 제거 및 경량 `net48` 런처 스텁 `src/Launcher/LauncherProgram.cs` (R-2 런타임 사전 검사·복구 UI·중단 트랜잭션 자동 `--recover` 위임), WPF App `--verify-update` 핸드셰이크, `LauncherStubTests` |
 | Commit 4 | `2536553` | `UpdateCoordinator` format 3 영수증 및 D-04 `File.Replace` 원자 교체, `src/Updater/MigrationTransaction.cs`, `UpdaterProgram.cs` v2 마이그레이션 트랜잭션(`Preparing` → `Replacing` → `Verifying` → `Committed`, `--provision-runtime`, 자동/수동 롤백, `--recover`), 격리 `IT-LC-02` 및 자체 빌드 `MIG-03`/`04`/`06` 테스트 |
 | Commit 5 | `3d4ac47` | `EngineManager` D-02(`CleanupOldVersions` 시 `pdf2zh_files`를 `userdata\legacy-results\<ver>\`로 사전 이관) 및 D-04(`WriteActiveEngineState` 원자 교체), `MaintenanceCore` v2 디렉터리 인식(`app\`, `dotnet\`, `userdata\`), `Install.ps1`/`SetupApp.cs` v2 및 런타임 프로비저닝 대응, Windows Sandbox `.wsb` 스크립트 초안 |
-| Commit 6 | (본 커밋) | 호스트 HKCU 손상 사실 정정 보고 및 `tests/legacy/HkcuGuard.ps1` 전 LEG 스크립트 강제 가드 추가, `RuntimeManager` 허용 도메인 `builds.dotnet.microsoft.com` 단일화, v2 설정 화면 `업데이트 · 유지보수` 탭(`[이전 버전 복구]`) 추가, `--target-version "2.0.0-migtest.1"` 동작 고정 테스트, `Run-Mig01-Sandbox.ps1` v1.3.0/v2 실제 UI 기반 MIG-01·05·07 재작성 |
+| Commit 6 | `e7518e3` | 호스트 HKCU 손상 사실 정정 보고 및 `tests/legacy/HkcuGuard.ps1` 전 LEG 스크립트 강제 가드 추가, `RuntimeManager` 허용 도메인 `builds.dotnet.microsoft.com` 단일화, v2 설정 화면 `업데이트 · 유지보수` 탭(`[이전 버전 복구]`) 추가, `--target-version "2.0.0-migtest.1"` 동작 고정 테스트, `Run-Mig01-Sandbox.ps1` v1.3.0/v2 실제 UI 기반 MIG-01·05·07 재작성 |
+| Commit 7~9 | `14a7a53`, `fdff889`, `aabc503` | HKCU 복구 시각 보완, 클린 CI 러너 `HkcuGuard.ps1` 빈 배열 JSON 수정, Windows PowerShell 5.1 `.sha256` `-OutFile`·UTF-8 BOM 수정 및 사전 검증 |
+| Commit 10 | (본 커밋) | Sandbox MIG-01 1차 실패 원인(`v1.3.0` 후행 `\` 이스케이프 버그) 규명 및 `UpdaterProgram.ParseArgsWithV130Compat` 복구 구현, `Updater` 진입/미처리예외/`%TEMP%\pmt-updater-<pid>.log` 폴백 진단 로깅, 살아 있는 부모 PID 대기·타임아웃 안전 중단 테스트, `.wsb`에 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`) 읽기 전용 마운트 반영 |
 
 ---
 
@@ -28,9 +30,9 @@
 | `PDFMathTranslate.Core.Tests` (`net10.0`) | **64/64 PASS** | N/A | |
 | `PDFMathTranslate.App.Tests` (`net10.0`) | **18/18 PASS** | N/A | |
 | `PDFMathTranslate.Infrastructure.Tests` (`net10.0`) | **43/43 PASS** | N/A | |
-| `PDFMathTranslate.Lifecycle.Tests` (`net10.0`) | **38/38 PASS** | 테스트 내부 전후 비교 PASS | `UT-PKG-01`, `IT-RT-01`, Launcher 스텁, `IT-LC-02`, 자체 빌드 `MIG-01(접미사)/03/04/06`, `D-02`, v2 제거 |
-| `PDFMathTranslate.Lifecycle.Tests` (`net48`) | **38/38 PASS** | 테스트 내부 전후 비교 PASS | 위 동일 항목 `net48` 교차 검증 |
-| **xUnit 합계 (`Category!=RealEngine`)** | **201/201 PASS** | **불변** | |
+| `PDFMathTranslate.Lifecycle.Tests` (`net10.0`) | **41/41 PASS** | 테스트 내부 전후 비교 PASS | `UT-PKG-01`, `IT-RT-01`, Launcher 스텁, `IT-LC-02`, 자체 빌드 `MIG-01(접미사·후행\·생존부모)/03/04/06`, `%TEMP%` 폴백 로그, `D-02`, v2 제거 |
+| `PDFMathTranslate.Lifecycle.Tests` (`net48`) | **41/41 PASS** | 테스트 내부 전후 비교 PASS | 위 동일 항목 `net48` 교차 검증 |
+| **xUnit 합계 (`Category!=RealEngine`)** | **207/207 PASS** | **불변** | |
 | Python `Bridge.Tests` (`unittest`) | **12/12 PASS** | N/A | 페이크 엔진 프로토콜 검증 |
 | `LEG-01` (`Run-BackendTests.ps1`) | **PASS** | **PASS (`HkcuGuard.ps1`)** | 격리 포트 `39641` |
 | `LEG-02` (`Run-EngineManagerTests.ps1`) | **PASS** | **PASS (`HkcuGuard.ps1`)** | |
@@ -64,6 +66,18 @@ v1.3.0 `AppUpdateManager`는 릴리스 태그 `v2.0.0-migtest.1`에서 접두사
 - `desktop-install.json` (format 3): `appVersion = "2.0.0-migtest.1"` (접미사 보존), `previousAppVersion = "1.3.0"`, `activeAppDir = "app/2.0.0"`, `activeTag = "v2.10.2"` 기록.
 - HKCU Uninstall `DisplayVersion`: `"2.0.0-migtest.1"` (접미사 보존) 기록.
 - 메이저 마이그레이션 판정: `IsMajorMigration("1.3.0", "2.0.0-migtest.1") == true` → 기본 핸드셰이크 타임아웃 120초 적용 및 `backups\app\v1.3.0\.migration-keep` 보호 마커 생성.
+
+### 2.4 Sandbox MIG-01 1차 실패 원인 규명 및 알려진 v1.3.0 위험 기록
+1. **1차 실행에서 v2 Updater가 로그 없이 종료된 직접 원인 (`v1.3.0` 후행 백슬래시 이스케이프 버그)**:
+   - 이미 배포된 `v1.3.0`의 `Desktop.cs:50`이 `AppDomain.CurrentDomain.BaseDirectory`(항상 후행 `\` 포함)를 `AppUpdateManager`에 전달하고, `AppUpdateManager.cs:84,405`가 이를 `.TrimEnd('\\')` 없이 `--install-root "C:\...\PDFMathTranslate-Desktop\" --staging-dir "..." ...` 형식으로 `Updater`에 넘겼다.
+   - Windows `CommandLineToArgvW`는 닫는 따옴표 직전의 `\"`를 리터럴 따옴표 이스케이프로 해석하여 `--staging-dir` 이하 모든 인자를 `args[1]` 하나로 병합했고, `UpdaterProgram.Main`의 `Path.GetFullPath(installRoot)`가 `"` 문자로 `ArgumentException`을 던진 뒤 `logs\app-updates.log`에 기록하지 못하고 `return 2`로 즉시 종료되었다.
+   - **해결**: v2 `UpdaterProgram.ParseArgsWithV130Compat`에서 `Environment.CommandLine`의 `\" ` 패턴을 감지해 안전 재토큰화(`MIG_01_V130TrailingBackslashArgs_ParsedAndCommittedCleanly`로 고정)하고, `Main` 진입 즉시 PID·부모 PID·CWD·전체 명령줄을 `app-updates.log`(실패 시 `%TEMP%\pmt-updater-<pid>.log`)에 기록하며 `AppDomain.UnhandledException` 및 모든 조기 종료 경로에 사유를 남기도록 보강했다. v2 `AppUpdateManager`도 `rootDir.TrimEnd('\\', '/')`로 정규화했다.
+2. **18:25:42 v1.3.0 재실행 주체 코드 확인**:
+   - `v1.3.0`(`Desktop.cs`, `AppUpdateDialog.cs`, `AppUpdateManager.cs`), v2 `UpdaterProgram.cs`, `Run-Mig01-Sandbox.ps1` 전체의 `Process.Start` 경로를 점검한 결과, `v1.3.0` 앱 코드와 `Run-Mig01-Sandbox.ps1`(18:23:18 1회 실행 후 폴링만 수행)에는 `PDFMathTranslate-Desktop.exe` 재실행 경로가 없고, v2 `Updater`의 재실행 경로는 `app-updates.log`와 `update-state.json`을 먼저 기록한 뒤에만 도달한다(18:25:11~42 사이 기록 0건). 따라서 18:25:42의 `PID 2492`는 코드가 아니라 외부 실행(사용자 바로가기 실행 또는 OS 측 재시작)으로 확인된다.
+3. **알려진 위험 — 엔진 손상 상태의 v1.3.0에서 업데이트 시 종료 오류(NRE)**:
+   - 가짜/손상 엔진(`pdf2zh.exe` 실행 실패) 상태에서 `v1.3.0` UI로 업데이트를 진행하면, `v1.3.0`의 종료 경로에서 `NullReferenceException` 메시지박스가 떠서 부모 프로세스가 즉시 종료되지 않을 수 있다(이미 배포된 `v1.3.0` 결함으로 수정 불가).
+   - **안전성 검증 (`MIG_01_LiveParentProcess_WaitsThenFailsSafelyOrSucceedsOnExit`)**: v2 `Updater`는 `--parent-pid`가 살아 있는 동안 기본 45초(`--wait-parent-timeout` 조정 가능) 동안 10초 간격으로 로그를 남기며 대기한다. 제한 시간 내 사용자가 대화상자를 닫아 `v1.3.0`이 종료되면 업데이트를 정상 완료하고, 끝내 종료되지 않으면 루트 파일·영수증을 **단 1바이트도 수정하지 않은 채** `update-state.json`(`State=Failed`, `Phase=ParentExitTimeout`)과 상세 로그를 기록하고 안전 종료한다(기존 프로세스가 살아 있으면 중복 실행도 생략).
+   - 또한 Sandbox MIG 테스트 환경(`.wsb`)은 호스트의 실제 엔진(`.devenv\runtime\versions\v2.10.2\pdf2zh`)을 읽기 전용(`C:\MigTest\engine\pdf2zh`)으로 매핑해 정상 작동하는 `v1.3.0` 환경에서 MIG-01·05·07을 검증하도록 개선했다.
 
 ---
 

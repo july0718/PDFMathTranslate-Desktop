@@ -7,13 +7,45 @@ using System.Threading;
 
 internal static class UpdaterProgram
 {
+    private static string _diagInstallRoot = "";
+
     [STAThread]
     internal static int Main(string[] args)
     {
-        var opts = ParseArgs(args);
+        int selfPid = 0;
+        try { selfPid = Process.GetCurrentProcess().Id; } catch { }
+
+        AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+        {
+            string detail = e.ExceptionObject != null ? e.ExceptionObject.ToString() : "Unknown unhandled exception";
+            LogDiag(_diagInstallRoot, selfPid, "Updater 치명적 미처리 예외 (isTerminating=" + e.IsTerminating + "): " + detail);
+        };
+
+        string rawCmd = "";
+        try { rawCmd = Environment.CommandLine ?? ""; } catch { }
+
+        bool recoveredTrailingSlash;
+        var opts = ParseArgsWithV130Compat(args, rawCmd, out recoveredTrailingSlash);
+
         string installRoot = GetOpt(opts, "--install-root");
         if (string.IsNullOrWhiteSpace(installRoot))
             installRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        string safeInstallRootForDiag = TryNormalizeExistingDir(installRoot);
+        _diagInstallRoot = safeInstallRootForDiag;
+
+        int parentPid = 0;
+        int.TryParse(GetOpt(opts, "--parent-pid"), out parentPid);
+
+        string cwd = "";
+        try { cwd = Environment.CurrentDirectory; } catch { }
+
+        LogDiag(_diagInstallRoot, selfPid,
+            "Updater 진입: pid=" + selfPid +
+            ", parentPid=" + parentPid +
+            ", cwd=" + cwd +
+            ", recoveredTrailingSlash=" + recoveredTrailingSlash +
+            ", rawCmd=" + rawCmd);
+
         bool isRollback = opts.ContainsKey("--rollback");
         bool isRecover = opts.ContainsKey("--recover");
         bool isProvisionRuntime = opts.ContainsKey("--provision-runtime");
@@ -25,12 +57,11 @@ internal static class UpdaterProgram
 
         if (isProvisionRuntime)
         {
-            return RunProvisionRuntime(installRoot, opts);
+            return RunProvisionRuntime(installRoot, opts, selfPid);
         }
 
         if (isUninstall && !isUninstallExec)
         {
-            // If running from inside installRoot, copy self to TEMP so installRoot\PDFMathTranslate-Updater.exe can be deleted cleanly
             string selfExe = Process.GetCurrentProcess().MainModule.FileName;
             string normRoot = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
             if (selfExe.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
@@ -81,17 +112,20 @@ internal static class UpdaterProgram
         string backupDirArg = GetOpt(opts, "--backup-dir");
         string targetVersion = UpdateCoordinator.NormalizeVersion(GetOpt(opts, "--target-version"));
         string fromVersion = UpdateCoordinator.NormalizeVersion(GetOpt(opts, "--from-version"));
-        int parentPid = 0;
-        int.TryParse(GetOpt(opts, "--parent-pid"), out parentPid);
         bool explicitTimeout = opts.ContainsKey("--handshake-timeout");
         int handshakeTimeoutSec = 45;
         int parsedTimeout;
         if (int.TryParse(GetOpt(opts, "--handshake-timeout"), out parsedTimeout) && parsedTimeout > 0)
             handshakeTimeoutSec = parsedTimeout;
+        int waitParentTimeoutSec = 45;
+        int parsedParentTimeout;
+        if (int.TryParse(GetOpt(opts, "--wait-parent-timeout"), out parsedParentTimeout) && parsedParentTimeout > 0)
+            waitParentTimeoutSec = parsedParentTimeout;
         bool noRelaunchOnRollback = opts.ContainsKey("--no-relaunch-on-rollback");
 
         if (string.IsNullOrWhiteSpace(installRoot))
         {
+            LogDiag(_diagInstallRoot, selfPid, "Updater 종료(code=2): --install-root 인자가 비어 있습니다.");
             Console.Error.WriteLine("Missing --install-root");
             return 2;
         }
@@ -99,10 +133,12 @@ internal static class UpdaterProgram
         try
         {
             installRoot = Path.GetFullPath(installRoot).TrimEnd('\\');
+            _diagInstallRoot = installRoot;
             UpdateCoordinator.AssertValidInstallRoot(installRoot);
         }
         catch (Exception ex)
         {
+            LogDiag(_diagInstallRoot, selfPid, "Updater 종료(code=2): 설치 경로 검증 실패 (" + installRoot + "): " + ex.Message);
             Console.Error.WriteLine("Invalid install root: " + ex.Message);
             return 2;
         }
@@ -111,47 +147,48 @@ internal static class UpdaterProgram
         {
             if (updateLock == null)
             {
-                UpdateCoordinator.LogAppUpdate(installRoot, "Updater: 다른 업데이트 작업이 진행 중이므로 종료합니다.");
+                LogDiag(installRoot, selfPid, "Updater 종료(code=3): 다른 업데이트 작업이 진행 중(UpdateLock 점유)이므로 종료합니다.");
                 return 3;
             }
 
             if (isRecover)
             {
-                return RunIndependentRecovery(installRoot, parentPid, opts.ContainsKey("--relaunch"));
+                return RunIndependentRecovery(installRoot, parentPid, opts.ContainsKey("--relaunch"), selfPid);
             }
             if (isRollback)
             {
-                return RunManualRollback(installRoot, backupDirArg, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, opts);
+                return RunManualRollback(installRoot, backupDirArg, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, waitParentTimeoutSec, opts, selfPid);
             }
-            return RunUpdate(installRoot, stagingDir, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, explicitTimeout, noRelaunchOnRollback, opts);
+            return RunUpdate(installRoot, stagingDir, targetVersion, fromVersion, parentPid, handshakeTimeoutSec, explicitTimeout, waitParentTimeoutSec, noRelaunchOnRollback, opts, selfPid);
         }
     }
 
-    private static int RunProvisionRuntime(string installRoot, Dictionary<string, string> opts)
+    private static int RunProvisionRuntime(string installRoot, Dictionary<string, string> opts, int selfPid)
     {
         try
         {
             installRoot = Path.GetFullPath(installRoot).TrimEnd('\\');
+            _diagInstallRoot = installRoot;
             string manifestPath = Path.Combine(installRoot, "engine-manifest.json");
             DotNetRuntimeSpec spec = RuntimeManager.LoadFromManifest(manifestPath);
             string localDir = GetOpt(opts, "--local-runtime-dir");
             bool allowLocalHttp = opts.ContainsKey("--allow-local-http");
 
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater: 앱 전용 .NET " + spec.Version + " 런타임 설치/복구 시작");
+            LogDiag(installRoot, selfPid, "Updater: 앱 전용 .NET " + spec.Version + " 런타임 설치/복구 시작");
             RuntimeProvisionResult res = RuntimeManager.ProvisionRuntime(
                 installRoot,
                 spec,
                 string.IsNullOrWhiteSpace(localDir) ? null : localDir,
-                delegate(string msg) { UpdateCoordinator.LogAppUpdate(installRoot, "Runtime: " + msg); },
+                delegate(string msg) { LogDiag(installRoot, selfPid, "Runtime: " + msg); },
                 null,
                 CancellationToken.None,
                 allowLocalHttp);
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater: .NET 런타임 준비 완료 (version=" + res.InstalledVersion + ", reused=" + res.ReusedExisting + ")");
+            LogDiag(installRoot, selfPid, "Updater: .NET 런타임 준비 완료 (version=" + res.InstalledVersion + ", reused=" + res.ReusedExisting + ")");
             return 0;
         }
         catch (Exception ex)
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater: .NET 런타임 설치 실패: " + ex.Message);
+            LogDiag(installRoot, selfPid, "Updater 종료(code=1): .NET 런타임 설치 실패: " + ex.Message);
             Console.Error.WriteLine(ex.Message);
             return 1;
         }
@@ -165,12 +202,14 @@ internal static class UpdaterProgram
         int parentPid,
         int handshakeTimeoutSec,
         bool explicitTimeout,
+        int waitParentTimeoutSec,
         bool noRelaunchOnRollback,
-        Dictionary<string, string> opts)
+        Dictionary<string, string> opts,
+        int selfPid)
     {
         if (string.IsNullOrWhiteSpace(stagingDir) || !Directory.Exists(stagingDir))
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater: 스테이징 폴더가 존재하지 않습니다: " + stagingDir);
+            LogDiag(installRoot, selfPid, "Updater 종료(code=4): 스테이징 폴더가 존재하지 않습니다: " + stagingDir);
             return 4;
         }
         stagingDir = Path.GetFullPath(stagingDir);
@@ -179,7 +218,7 @@ internal static class UpdaterProgram
         string busyReason;
         if (!ActivityRegistry.EnsureIdle(installRoot, Path.Combine(installRoot, "userdata"), out busyReason))
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater: 활성 번역 작업이 감지되어 업데이트를 차단했습니다: " + busyReason);
+            LogDiag(installRoot, selfPid, "Updater 종료(code=5): 활성 번역 작업이 감지되어 업데이트를 차단했습니다: " + busyReason);
             Console.Error.WriteLine(busyReason);
             return 5;
         }
@@ -191,6 +230,7 @@ internal static class UpdaterProgram
 
         string backupDir = Path.Combine(UpdateCoordinator.GetAppBackupsRoot(installRoot), "v" + (string.IsNullOrEmpty(fromVersion) ? "prev" : fromVersion));
         bool replacementStarted = false;
+        bool parentExitTimedOut = false;
         Process launchedNew = null;
         string handshakeFile = Path.Combine(installRoot, @"updates\app\handshake-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
         string activeAppDir = null;
@@ -198,10 +238,18 @@ internal static class UpdaterProgram
 
         try
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater 시작: v" + fromVersion + " -> v" + targetVersion + (isV2Package ? " (v2 패키지)" : " (v1 호환 패키지)"));
+            LogDiag(installRoot, selfPid, "Updater 시작: v" + fromVersion + " -> v" + targetVersion + (isV2Package ? " (v2 패키지)" : " (v1 호환 패키지)"));
 
             // 1. Wait for parent Desktop / v2 App processes under installRoot to exit cleanly
-            WaitForDesktopExit(installRoot, parentPid, 30000);
+            try
+            {
+                WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid);
+            }
+            catch (TimeoutException)
+            {
+                parentExitTimedOut = true;
+                throw;
+            }
 
             // 2. v2 Preparing phase (BEFORE modifying ANY root files! v1.3.0 ignores State="Preparing")
             if (isV2Package)
@@ -238,7 +286,7 @@ internal static class UpdaterProgram
                     installRoot,
                     runtimeSpec,
                     string.IsNullOrWhiteSpace(localRuntimeDir) ? null : localRuntimeDir,
-                    delegate(string msg) { UpdateCoordinator.LogAppUpdate(installRoot, "Runtime: " + msg); },
+                    delegate(string msg) { LogDiag(installRoot, selfPid, "Runtime: " + msg); },
                     null,
                     CancellationToken.None,
                     allowLocalHttp);
@@ -249,7 +297,7 @@ internal static class UpdaterProgram
             CreateAppBackup(installRoot, backupDir);
             if (isMajorMigration)
                 MigrationTransaction.MarkProtectedMigrationBackup(backupDir, fromVersion, targetVersion);
-            UpdateCoordinator.LogAppUpdate(installRoot, "기존 앱 백업 완료: " + backupDir);
+            LogDiag(installRoot, selfPid, "기존 앱 백업 완료: " + backupDir);
 
             // 4. Persist Replacing transaction state BEFORE touching any installed root files
             UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
@@ -350,12 +398,12 @@ internal static class UpdaterProgram
             {
                 MigrationTransaction.PruneOldAppVersions(installRoot, activeAppDir, previousAppDir);
             }
-            UpdateCoordinator.LogAppUpdate(installRoot, "앱 자체 업데이트 성공 확정: v" + targetVersion);
+            LogDiag(installRoot, selfPid, "앱 자체 업데이트 성공 확정: v" + targetVersion);
             return 0;
         }
         catch (Exception ex)
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "Updater 오류: " + ex.Message);
+            LogDiag(installRoot, selfPid, "Updater 오류: " + ex.Message);
             if (replacementStarted)
             {
                 try
@@ -375,12 +423,13 @@ internal static class UpdaterProgram
                         BackupDir = backupDir,
                         ErrorMessage = ex.Message
                     });
-                    UpdateCoordinator.LogAppUpdate(installRoot, "자동 롤백 완료: v" + fromVersion + " 복구됨.");
+                    LogDiag(installRoot, selfPid, "자동 롤백 완료: v" + fromVersion + " 복구됨.");
                     if (!noRelaunchOnRollback)
                     {
                         string prevExe = Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe");
                         if (File.Exists(prevExe))
                         {
+                            LogDiag(installRoot, selfPid, "자동 롤백 후 이전 버전 재실행: " + prevExe);
                             Process.Start(new ProcessStartInfo(prevExe) { UseShellExecute = false, WorkingDirectory = installRoot });
                         }
                     }
@@ -396,16 +445,18 @@ internal static class UpdaterProgram
                         BackupDir = backupDir,
                         ErrorMessage = "업데이트 실패(" + ex.Message + ") 후 롤백도 실패(" + rbEx.Message + "). 백업 위치: " + backupDir
                     });
-                    UpdateCoordinator.LogAppUpdate(installRoot, "자동 롤백 실패: " + rbEx.Message);
+                    LogDiag(installRoot, selfPid, "자동 롤백 실패: " + rbEx.Message);
                 }
             }
             else
             {
-                // Failure happened in Preparing (before touching any root files): preserve existing installation untouched!
+                // Failure happened before touching any root files (WaitParentExitTimeout or PreparingFailed):
+                // preserve existing installation 100% untouched!
+                string failPhase = parentExitTimedOut ? "ParentExitTimeout" : "PreparingFailed";
                 UpdateCoordinator.WriteState(installRoot, new UpdateTransactionState
                 {
                     State = "Failed",
-                    Phase = "PreparingFailed",
+                    Phase = failPhase,
                     FromVersion = fromVersion,
                     ToVersion = targetVersion,
                     BackupDir = backupDir,
@@ -413,10 +464,18 @@ internal static class UpdaterProgram
                 });
                 if (!noRelaunchOnRollback)
                 {
-                    string prevExe = Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe");
-                    if (File.Exists(prevExe))
+                    if (IsAnyInstalledDesktopRunning(installRoot))
                     {
-                        try { Process.Start(new ProcessStartInfo(prevExe) { UseShellExecute = false, WorkingDirectory = installRoot }); } catch { }
+                        LogDiag(installRoot, selfPid, "기존 데스크톱 앱 프로세스가 아직 실행 중이므로 중복 재실행을 생략하고 기존 설치본을 유지한 채 종료합니다.");
+                    }
+                    else
+                    {
+                        string prevExe = Path.Combine(installRoot, "PDFMathTranslate-Desktop.exe");
+                        if (File.Exists(prevExe))
+                        {
+                            LogDiag(installRoot, selfPid, "업데이트 중단(" + failPhase + ") 후 이전 버전 재실행: " + prevExe);
+                            try { Process.Start(new ProcessStartInfo(prevExe) { UseShellExecute = false, WorkingDirectory = installRoot }); } catch { }
+                        }
                     }
                 }
             }
@@ -432,7 +491,9 @@ internal static class UpdaterProgram
         string fromVersion,
         int parentPid,
         int handshakeTimeoutSec,
-        Dictionary<string, string> opts)
+        int waitParentTimeoutSec,
+        Dictionary<string, string> opts,
+        int selfPid)
     {
         try
         {
@@ -445,8 +506,8 @@ internal static class UpdaterProgram
             if (!ActivityRegistry.EnsureIdle(installRoot, Path.Combine(installRoot, "userdata"), out busyReason))
                 throw new InvalidOperationException("활성 번역 작업이 진행 중이어서 롤백할 수 없습니다: " + busyReason);
 
-            UpdateCoordinator.LogAppUpdate(installRoot, "수동 롤백 시작: v" + fromVersion + " -> v" + targetVersion);
-            WaitForDesktopExit(installRoot, parentPid, 30000);
+            LogDiag(installRoot, selfPid, "수동 롤백 시작: v" + fromVersion + " -> v" + targetVersion);
+            WaitForDesktopExit(installRoot, parentPid, waitParentTimeoutSec * 1000, selfPid);
             RestoreAppBackup(installRoot, backupDir);
 
             string handshakeFile = Path.Combine(installRoot, @"updates\app\handshake-rb-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
@@ -476,60 +537,83 @@ internal static class UpdaterProgram
                 BackupDir = backupDir,
                 ErrorMessage = "사용자 요청으로 이전 버전(v" + targetVersion + ")을 복구했습니다."
             });
-            UpdateCoordinator.LogAppUpdate(installRoot, "수동 롤백 완료: v" + targetVersion);
+            LogDiag(installRoot, selfPid, "수동 롤백 완료: v" + targetVersion);
             return 0;
         }
         catch (Exception ex)
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "수동 롤백 실패: " + ex.Message);
+            LogDiag(installRoot, selfPid, "수동 롤백 실패: " + ex.Message);
             return 1;
         }
     }
 
-    private static void WaitForDesktopExit(string installRoot, int parentPid, int timeoutMs)
+    private static void WaitForDesktopExit(string installRoot, int parentPid, int timeoutMs, int selfPid)
     {
         var sw = Stopwatch.StartNew();
+        long nextHeartbeatMs = 10000;
+
         if (parentPid > 0)
         {
             try
             {
                 using (var p = Process.GetProcessById(parentPid))
                 {
-                    if (!p.WaitForExit(timeoutMs))
-                        throw new TimeoutException("기존 데스크톱 앱(PID " + parentPid + ")이 제한 시간 내에 종료되지 않았습니다.");
+                    if (!p.HasExited)
+                    {
+                        LogDiag(installRoot, selfPid, "부모 데스크톱 앱 종료 대기 중: PID=" + parentPid + " (최대 " + (timeoutMs / 1000) + "초)");
+                        while (!p.WaitForExit(500))
+                        {
+                            if (sw.ElapsedMilliseconds >= timeoutMs)
+                                throw new TimeoutException("기존 데스크톱 앱(PID " + parentPid + ")이 제한 시간(" + (timeoutMs / 1000) + "초) 내에 종료되지 않았습니다.");
+                            if (sw.ElapsedMilliseconds >= nextHeartbeatMs)
+                            {
+                                LogDiag(installRoot, selfPid, "부모 앱(PID=" + parentPid + ") 종료 대기 계속 중... (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
+                                nextHeartbeatMs += 10000;
+                            }
+                        }
+                    }
                 }
             }
             catch (ArgumentException) { /* Already exited */ }
         }
 
-        string rootPrefix = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            bool anyRunning = false;
-            foreach (string procName in new[] { "PDFMathTranslate-Desktop", "PDFMathTranslate.App" })
-            {
-                foreach (var p in Process.GetProcessesByName(procName))
-                {
-                    using (p)
-                    {
-                        try
-                        {
-                            if (!p.HasExited && p.MainModule != null &&
-                                p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                                anyRunning = true;
-                        }
-                        catch { }
-                    }
-                }
-            }
-            if (!anyRunning)
+            if (!IsAnyInstalledDesktopRunning(installRoot))
             {
                 Thread.Sleep(250);
                 return;
             }
+            if (sw.ElapsedMilliseconds >= nextHeartbeatMs)
+            {
+                LogDiag(installRoot, selfPid, "설치 경로의 데스크톱 앱 프로세스 종료 대기 계속 중... (" + (sw.ElapsedMilliseconds / 1000) + "초 경과)");
+                nextHeartbeatMs += 10000;
+            }
             Thread.Sleep(200);
         }
-        throw new TimeoutException("설치 경로의 데스크톱 앱 프로세스가 아직 실행 중입니다.");
+        throw new TimeoutException("설치 경로의 데스크톱 앱 프로세스가 제한 시간(" + (timeoutMs / 1000) + "초) 내에 종료되지 않았습니다.");
+    }
+
+    private static bool IsAnyInstalledDesktopRunning(string installRoot)
+    {
+        string rootPrefix = Path.GetFullPath(installRoot).TrimEnd('\\') + "\\";
+        foreach (string procName in new[] { "PDFMathTranslate-Desktop", "PDFMathTranslate.App" })
+        {
+            foreach (var p in Process.GetProcessesByName(procName))
+            {
+                using (p)
+                {
+                    try
+                    {
+                        if (!p.HasExited && p.MainModule != null &&
+                            p.MainModule.FileName.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    catch { }
+                }
+            }
+        }
+        return false;
     }
 
     private static void KillInstalledAppProcesses(string installRoot)
@@ -556,12 +640,12 @@ internal static class UpdaterProgram
         }
     }
 
-    private static int RunIndependentRecovery(string installRoot, int parentPid, bool relaunch)
+    private static int RunIndependentRecovery(string installRoot, int parentPid, bool relaunch, int selfPid)
     {
         try
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "독립 복구(--recover) 시작");
-            WaitForDesktopExit(installRoot, parentPid, 15000);
+            LogDiag(installRoot, selfPid, "독립 복구(--recover) 시작");
+            WaitForDesktopExit(installRoot, parentPid, 15000, selfPid);
             var state = UpdateCoordinator.ReadState(installRoot);
             string backupDir = (state != null && !string.IsNullOrEmpty(state.BackupDir) && Directory.Exists(state.BackupDir))
                 ? state.BackupDir
@@ -582,7 +666,7 @@ internal static class UpdaterProgram
                 BackupDir = backupDir,
                 ErrorMessage = "독립 복구(--recover)를 통해 백업(v" + fromVer + ")에서 앱 파일을 복구했습니다."
             });
-            UpdateCoordinator.LogAppUpdate(installRoot, "독립 복구(--recover) 완료: " + backupDir);
+            LogDiag(installRoot, selfPid, "독립 복구(--recover) 완료: " + backupDir);
 
             if (relaunch)
             {
@@ -602,7 +686,7 @@ internal static class UpdaterProgram
         }
         catch (Exception ex)
         {
-            UpdateCoordinator.LogAppUpdate(installRoot, "독립 복구(--recover) 실패: " + ex.Message);
+            LogDiag(installRoot, selfPid, "독립 복구(--recover) 실패: " + ex.Message);
             Console.Error.WriteLine(ex.Message);
             return 1;
         }
@@ -740,7 +824,6 @@ internal static class UpdaterProgram
             {
                 string full = Path.GetFullPath(dir).TrimEnd('\\');
                 if (string.Equals(full, keepFull, StringComparison.OrdinalIgnoreCase)) continue;
-                // Never delete protected major-migration rollback backup (e.g. v1.3.0)
                 if (MigrationTransaction.IsProtectedMigrationBackup(full)) continue;
                 try { Directory.Delete(full, true); } catch { }
             }
@@ -753,9 +836,141 @@ internal static class UpdaterProgram
         try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }
     }
 
+    private static void LogDiag(string installRoot, int pid, string message)
+    {
+        bool written = false;
+        if (!string.IsNullOrWhiteSpace(installRoot) && Directory.Exists(installRoot))
+        {
+            written = UpdateCoordinator.TryLogAppUpdate(installRoot, message);
+        }
+        if (!written)
+        {
+            try
+            {
+                string fallback = Path.Combine(Path.GetTempPath(), "pmt-updater-" + pid + ".log");
+                File.AppendAllText(fallback, DateTime.Now.ToString("O") + " " + message + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
+    private static string TryNormalizeExistingDir(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        try
+        {
+            string full = Path.GetFullPath(path).TrimEnd('\\');
+            return Directory.Exists(full) ? full : "";
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>
+    /// Parses CLI arguments and transparently recovers from v1.3.0's trailing-backslash quoting bug
+    /// where Desktop.cs passed AppDomain.CurrentDomain.BaseDirectory ("C:\...\PDFMathTranslate-Desktop\")
+    /// directly into --install-root "{0}", causing Windows CommandLineToArgvW to treat \" as an escaped
+    /// literal quote and merge all subsequent flags into args[1].
+    /// </summary>
+    internal static Dictionary<string, string> ParseArgsWithV130Compat(string[] args, string rawCommandLine, out bool recoveredTrailingSlash)
+    {
+        recoveredTrailingSlash = false;
+        var map = ParseArgs(args);
+
+        string inst = GetOpt(map, "--install-root");
+        bool looksCorrupted = (!string.IsNullOrEmpty(inst) && (inst.IndexOf('"') >= 0 || inst.IndexOf(" --", StringComparison.Ordinal) >= 0))
+            || (!string.IsNullOrEmpty(rawCommandLine) && rawCommandLine.IndexOf("\\\" --", StringComparison.Ordinal) >= 0);
+
+        if (looksCorrupted && !string.IsNullOrWhiteSpace(rawCommandLine))
+        {
+            string[] reparsed = TokenizeCommandLineFixingTrailingBackslash(rawCommandLine);
+            if (reparsed.Length > 0)
+            {
+                recoveredTrailingSlash = true;
+                return ParseArgs(reparsed);
+            }
+        }
+        return map;
+    }
+
+    internal static string[] TokenizeCommandLineFixingTrailingBackslash(string cmdLine)
+    {
+        var tokens = new List<string>();
+        int i = 0;
+        int len = cmdLine.Length;
+
+        // Skip executable path (token 0)
+        while (i < len && char.IsWhiteSpace(cmdLine[i])) i++;
+        if (i < len && cmdLine[i] == '"')
+        {
+            i++;
+            while (i < len && cmdLine[i] != '"') i++;
+            if (i < len && cmdLine[i] == '"') i++;
+        }
+        else
+        {
+            while (i < len && !char.IsWhiteSpace(cmdLine[i])) i++;
+        }
+
+        // Parse remaining argument tokens treating \" followed by whitespace or EOS as trailing '\' + closing '"'
+        while (i < len)
+        {
+            while (i < len && char.IsWhiteSpace(cmdLine[i])) i++;
+            if (i >= len) break;
+
+            var sb = new StringBuilder();
+            bool inQuotes = false;
+            while (i < len)
+            {
+                char c = cmdLine[i];
+                if (inQuotes)
+                {
+                    if (c == '\\' && i + 1 < len && cmdLine[i + 1] == '"')
+                    {
+                        bool endsToken = (i + 2 >= len) || char.IsWhiteSpace(cmdLine[i + 2]);
+                        if (endsToken)
+                        {
+                            // Literal trailing backslash before closing quote (v1.3.0 --install-root "C:\...\" bug)
+                            sb.Append('\\');
+                            i += 2;
+                            inQuotes = false;
+                            break;
+                        }
+                        sb.Append('"');
+                        i += 2;
+                        continue;
+                    }
+                    if (c == '"')
+                    {
+                        inQuotes = false;
+                        i++;
+                        continue;
+                    }
+                    sb.Append(c);
+                    i++;
+                }
+                else
+                {
+                    if (char.IsWhiteSpace(c)) break;
+                    if (c == '"')
+                    {
+                        inQuotes = true;
+                        i++;
+                        continue;
+                    }
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            tokens.Add(sb.ToString());
+        }
+
+        return tokens.ToArray();
+    }
+
     private static Dictionary<string, string> ParseArgs(string[] args)
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (args == null) return map;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];

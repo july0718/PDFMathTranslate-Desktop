@@ -10,6 +10,7 @@ param(
     [string]$ProdRepo = 'july0718/PDFMathTranslate-Desktop',
     [string]$TestRepo = 'july0718/PDFMathTranslate-Desktop-MigrationTest',
     [string]$V130Tag = 'v1.3.0',
+    [string]$EngineSourcePath = 'C:\MigTest\engine\pdf2zh',
     [string]$OutDir = 'C:\MigTest\out',
     [int]$UpgradeTimeoutSec = 600,
     [int]$RollbackTimeoutSec = 300,
@@ -152,16 +153,11 @@ function Wait-UntilCondition([scriptblock]$Condition, [int]$TimeoutSec, [string]
 try {
     $work = 'C:\Users\WDAGUtilityAccount\MigWork'
     $instRoot = Join-Path $env:LOCALAPPDATA 'PDFMathTranslate-Desktop'
-    $fakeEngine = Join-Path $work 'fake-engine\pdf2zh'
-    foreach ($d in @($work, $fakeEngine, "$fakeEngine\runtime", "$fakeEngine\site-packages\pdf2zh_next-2.10.2.dist-info", "$fakeEngine\site-packages\babeldoc-0.7.1.dist-info", "$fakeEngine\pdf2zh_files")) {
-        [void][IO.Directory]::CreateDirectory($d)
+    [void][IO.Directory]::CreateDirectory($work)
+
+    if (-not [IO.File]::Exists((Join-Path $EngineSourcePath 'pdf2zh.exe'))) {
+        throw "실제 번역 엔진(pdf2zh.exe)이 마운트되지 않았습니다: $EngineSourcePath (Prepare-Mig01-Sandbox.ps1로 .wsb를 다시 생성해 주세요.)"
     }
-    foreach ($name in @('pdf2zh.exe', '_pystand_static.int', 'offline_assets_mig01.zip', 'runtime\python313.dll')) {
-        [IO.File]::WriteAllText((Join-Path $fakeEngine $name), 'mig01-engine-fixture')
-    }
-    [IO.File]::WriteAllText((Join-Path $fakeEngine 'site-packages\pdf2zh_next-2.10.2.dist-info\METADATA'), "Name: pdf2zh-next`nVersion: 2.10.2`n")
-    [IO.File]::WriteAllText((Join-Path $fakeEngine 'site-packages\babeldoc-0.7.1.dist-info\METADATA'), "Name: BabelDOC`nVersion: 0.7.1`n")
-    [IO.File]::WriteAllText((Join-Path $fakeEngine 'pdf2zh_files\v130-output.dual.pdf'), 'preserved-user-pdf-v130')
 
     # Seed isolated config.v3.toml inside Sandbox to verify zero modification
     $cfgDir = Join-Path $env:USERPROFILE '.config\pdf2zh'
@@ -187,14 +183,20 @@ try {
         -ShaDestPath $v130ShaPath
     Write-Host "   SHA-256 검증 통과: $actualSetupSha" -ForegroundColor Green
 
-    # Install v1.3.0 silently inside Sandbox
-    Write-Host "2) Sandbox 내부에 공개 $V130Tag 설치 중: $instRoot"
-    $pInst = Start-Process -FilePath $v130SetupPath -ArgumentList @('--silent', '--install-root', "`"$instRoot`"", '--source-path', "`"$fakeEngine`"") -Wait -PassThru
+    # Install v1.3.0 silently inside Sandbox using the real read-only mapped engine
+    Write-Host "2) Sandbox 내부에 공개 $V130Tag + 실제 엔진($EngineSourcePath) 설치 중: $instRoot"
+    $pInst = Start-Process -FilePath $v130SetupPath -ArgumentList @('--silent', '--install-root', "`"$instRoot`"", '--source-path', "`"$EngineSourcePath`"") -Wait -PassThru
     if ($pInst.ExitCode -ne 0) { throw "v1.3.0 Setup 실패 (종료 코드 $($pInst.ExitCode))" }
 
     $v130Ver = (Get-Item (Join-Path $instRoot 'PDFMathTranslate-Desktop.exe')).VersionInfo.FileVersion
     if ($v130Ver -ne '1.3.0.0') { throw "설치된 버전 불일치: 예상 1.3.0.0, 실제 $v130Ver" }
-    Add-ReportRow 'SETUP-v1.3.0' 'PASS' 'N/A (자동)' "공개 v1.3.0 Setup SHA-256 검증($($actualSetupSha.Substring(0,12))...) 및 Sandbox 설치 완료 (FileVersion=$v130Ver)"
+
+    # Seed a user translated PDF inside the installed real engine output folder to verify preservation
+    $pdfFilesDir = Join-Path $instRoot 'runtime\versions\v2.10.2\pdf2zh\pdf2zh_files'
+    [void][IO.Directory]::CreateDirectory($pdfFilesDir)
+    [IO.File]::WriteAllText((Join-Path $pdfFilesDir 'v130-output.dual.pdf'), 'preserved-user-pdf-v130', [Text.UTF8Encoding]::new($false))
+
+    Add-ReportRow 'SETUP-v1.3.0' 'PASS' 'N/A (자동)' "공개 v1.3.0 Setup SHA-256 검증($($actualSetupSha.Substring(0,12))...) 및 실제 엔진(v2.10.2) Sandbox 설치 완료 (FileVersion=$v130Ver)"
 
     # Redirect ONLY Sandbox's installed engine-manifest.json desktopRepo -> MigrationTest repo
     $manifestPath = Join-Path $instRoot 'engine-manifest.json'
@@ -216,7 +218,7 @@ try {
     Write-Host '[MIG-01 사용자 조작 안내]' -ForegroundColor Yellow
     Write-Host '  곧 v1.3.0 PDFMathTranslate Desktop 창이 열립니다.'
     Write-Host '  1) 상단 메뉴 [도움말] -> [데스크톱 앱 업데이트 확인]을 클릭하세요.'
-    Write-Host "  2) 테스트 저장소($TestRepo)의 v2.0.0-migtest.1이 표시되면 [지금 업데이트]를 클릭하세요."
+    Write-Host "  2) 테스트 저장소($TestRepo)의 최신 릴리스(v2.0.0-migtest.*)가 표시되면 [지금 업데이트]를 클릭하세요."
     Write-Host '  3) .NET 10 런타임 다운로드·검증 후 새 v2 WPF 창이 자동으로 열릴 때까지 기다려 주세요.'
     Write-Host "  (스크립트가 desktop-install.json format=3 및 Committed 완료를 최대 $UpgradeTimeoutSec 초 동안 자동 대기합니다.)"
     Write-Host '======================================================================' -ForegroundColor Green
@@ -332,6 +334,22 @@ try {
     Add-ReportRow 'ERROR' 'FAIL' 'N/A' $_.Exception.Message
     Write-Error $_
 } finally {
+    # Always export Sandbox diagnostic artifacts (app-updates.log, desktop-install.json, update-state.json, temp updater logs)
+    try {
+        $diagDir = Join-Path $OutDir 'diag'
+        [void][IO.Directory]::CreateDirectory($diagDir)
+        if ($instRoot -and (Test-Path -LiteralPath (Join-Path $instRoot 'logs'))) {
+            Copy-Item -Path (Join-Path $instRoot 'logs\*') -Destination $diagDir -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($f in @('desktop-install.json', 'updates\app\update-state.json')) {
+            $srcF = if ($instRoot) { Join-Path $instRoot $f } else { $null }
+            if ($srcF -and [IO.File]::Exists($srcF)) {
+                Copy-Item -LiteralPath $srcF -Destination (Join-Path $diagDir ([IO.Path]::GetFileName($srcF))) -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'pmt-updater-*.log' -ErrorAction SilentlyContinue |
+            Copy-Item -Destination $diagDir -Force -ErrorAction SilentlyContinue
+    } catch {}
     $md = @(
         "# Windows Sandbox MIG Verification Report",
         "",
